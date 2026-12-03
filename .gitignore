@@ -1,0 +1,10 @@
+# Local pharmacy database & backups (never push financial data or passwords)
+data/
+PharmacyData/
+*.tmp.json
+*.backup.json
+
+# Vercel local metadata & OS files
+.vercel/
+.DS_Store
+Thumbs.db

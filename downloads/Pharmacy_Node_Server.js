@@ -1,0 +1,149 @@
+/**
+ * Pharmacy Financial System - Standalone Node.js Local Sync Server
+ * Run with: node Pharmacy_Node_Server.js
+ * Compatible with Vercel HTTPS hosting & Local LAN browsers (Port 8080)
+ */
+
+const http = require("http");
+const fs = require("fs");
+const path = require("path");
+const os = require("os");
+
+const PORT = Number(process.env.PORT) || 8080;
+const ROOT_DIR = __dirname;
+const DATA_DIR = path.join(ROOT_DIR, "PharmacyData");
+const DB_FILE = path.join(DATA_DIR, "pharmacy_db.json");
+const DB_TMP_FILE = path.join(DATA_DIR, "pharmacy_db.tmp.json");
+const DB_BACKUP_FILE = path.join(DATA_DIR, "pharmacy_db.backup.json");
+
+if (!fs.existsSync(DATA_DIR)) {
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+}
+
+function setCorsAndPnaHeaders(req, res) {
+    const origin = req && req.headers ? req.headers.origin : null;
+    if (origin && origin !== "null") {
+        res.setHeader("Access-Control-Allow-Origin", origin);
+        res.setHeader("Vary", "Origin");
+    } else {
+        res.setHeader("Access-Control-Allow-Origin", "*");
+    }
+    res.setHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
+    res.setHeader("Access-Control-Allow-Headers", "Content-Type, Access-Control-Request-Private-Network");
+    res.setHeader("Access-Control-Allow-Private-Network", "true");
+    res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate");
+}
+
+function sendJson(req, res, statusCode, payload) {
+    setCorsAndPnaHeaders(req, res);
+    res.writeHead(statusCode, { "Content-Type": "application/json; charset=utf-8" });
+    res.end(JSON.stringify(payload));
+}
+
+function readDatabaseEnvelope() {
+    if (!fs.existsSync(DB_FILE)) {
+        return { exists: false, updatedAt: 0, state: null };
+    }
+    try {
+        const raw = fs.readFileSync(DB_FILE, "utf8");
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === "object" && parsed.state) {
+            return {
+                exists: true,
+                updatedAt: Number(parsed.updatedAt) || fs.statSync(DB_FILE).mtimeMs,
+                state: parsed.state
+            };
+        }
+        return {
+            exists: true,
+            updatedAt: Number(parsed._updatedAt) || fs.statSync(DB_FILE).mtimeMs,
+            state: parsed
+        };
+    } catch (_) {
+        if (fs.existsSync(DB_BACKUP_FILE)) {
+            try {
+                const bp = JSON.parse(fs.readFileSync(DB_BACKUP_FILE, "utf8"));
+                return { exists: true, updatedAt: Number(bp.updatedAt) || Date.now(), state: bp.state || bp };
+            } catch (__) {}
+        }
+        return { exists: false, updatedAt: 0, state: null };
+    }
+}
+
+function writeDatabaseEnvelope(stateObj) {
+    const updatedAt = Date.now();
+    const cleanState = { ...stateObj, currentUser: null, _updatedAt: updatedAt };
+    const serialized = JSON.stringify({ updatedAt, savedAtIso: new Date(updatedAt).toISOString(), state: cleanState }, null, 2);
+    if (fs.existsSync(DB_FILE)) {
+        try { fs.copyFileSync(DB_FILE, DB_BACKUP_FILE); } catch (_) {}
+    }
+    fs.writeFileSync(DB_TMP_FILE, serialized, "utf8");
+    fs.renameSync(DB_TMP_FILE, DB_FILE);
+    return updatedAt;
+}
+
+const server = http.createServer((req, res) => {
+    setCorsAndPnaHeaders(req, res);
+    if (req.method === "OPTIONS") {
+        res.writeHead(204);
+        res.end();
+        return;
+    }
+
+    const parsedUrl = new URL(req.url, `http://${req.headers.host || "localhost"}`);
+    const pathname = decodeURIComponent(parsedUrl.pathname);
+
+    if (pathname === "/api/ping" && req.method === "GET") {
+        sendJson(req, res, 200, { ok: true, port: PORT });
+        return;
+    }
+
+    if (pathname === "/api/state" && req.method === "GET") {
+        const db = readDatabaseEnvelope();
+        if (parsedUrl.searchParams.get("meta") === "1") {
+            sendJson(req, res, 200, { ok: true, exists: db.exists, updatedAt: db.updatedAt });
+            return;
+        }
+        sendJson(req, res, 200, { ok: true, exists: db.exists, updatedAt: db.updatedAt, state: db.state });
+        return;
+    }
+
+    if (pathname === "/api/state" && req.method === "POST") {
+        let body = "";
+        req.on("data", chunk => {
+            body += chunk;
+            if (body.length > 20 * 1024 * 1024) req.destroy();
+        });
+        req.on("end", () => {
+            try {
+                const payload = JSON.parse(body || "{}");
+                const nextState = payload.state || payload;
+                const updatedAt = writeDatabaseEnvelope(nextState);
+                sendJson(req, res, 200, { ok: true, updatedAt });
+            } catch (err) {
+                sendJson(req, res, 500, { ok: false, error: err.message });
+            }
+        });
+        return;
+    }
+
+    res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+    res.end("<!DOCTYPE html><html lang='ar' dir='rtl'><head><meta charset='UTF-8'><title>Pharmacy Sync Server</title></head><body style='font-family:Segoe UI,Tahoma,sans-serif;background:#0f172a;color:#f8fafc;display:flex;align-items:center;justify-content:center;height:100vh;margin:0'><div style='background:#1e293b;border:2px solid #10b981;border-radius:16px;padding:32px;max-width:520px;text-align:center'><h2 style='color:#34d399;margin-top:0'>&#9989; سيرفر مزامنة الصيدلية يعمل بنجاح</h2><p>المنفذ 8080 نشط الآن وجاهز لمزامنة موقع Vercel عبر جميع المتصفحات.</p></div></body></html>");
+});
+
+server.listen(PORT, "0.0.0.0", () => {
+    console.log("==============================================================");
+    console.log("  Pharmacy Financial System - Node.js Sync Server is ACTIVE!");
+    console.log("==============================================================");
+    console.log(`  Local Endpoint  : http://localhost:${PORT}`);
+    const nets = os.networkInterfaces();
+    for (const k of Object.keys(nets)) {
+        for (const n of nets[k] || []) {
+            if (n.family === "IPv4" && !n.internal) {
+                console.log(`  LAN Endpoint    : http://${n.address}:${PORT}`);
+            }
+        }
+    }
+    console.log(`  Database File   : ${DB_FILE}`);
+    console.log("==============================================================");
+});

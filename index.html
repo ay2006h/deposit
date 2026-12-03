@@ -1,0 +1,1863 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>نظام الصيدلية المالي | إدارة الإيداعات والعهدة</title>
+    <!-- App Favicon / Browser Tab Icon -->
+    <link rel="icon" type="image/svg+xml" href="favicon.svg" id="appFavicon">
+    <link rel="shortcut icon" href="favicon.svg" type="image/svg+xml">
+    <link rel="apple-touch-icon" href="favicon.svg">
+    <!-- Google Fonts: Cairo & Tajawal -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@300;400;600;700;800&family=Tajawal:wght@300;400;500;700;900&family=Outfit:wght@300;400;600;700&display=swap" rel="stylesheet">
+    <!-- Main Stylesheet -->
+    <link rel="stylesheet" href="style.css">
+    <!-- html2pdf.js for high-fidelity Arabic PDF reports -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js"></script>
+</head>
+<body>
+    <!-- Login Overlay Panel -->
+    <div class="login-overlay" id="loginOverlay">
+        <div class="login-card">
+            <div class="login-brand">
+                <div class="login-logo-container">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+                        <path d="M19 10.5V19C19 20.1046 18.1046 21 17 21H7C5.89543 21 5 20.1046 5 19V10.5M12 3V21M3 12H21M12 3L9 7M12 3L15 7"/>
+                    </svg>
+                </div>
+                <div>
+                    <h2 class="login-title" id="loginBrandName">صيدلية الوفاء النموذجية</h2>
+                    <p class="login-subtitle">نظام الإدارة المالية المحمي</p>
+                </div>
+            </div>
+            
+            <div class="login-error" id="loginErrorMsg">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="17"/></svg>
+                <span id="loginErrorText">اسم المستخدم أو كلمة المرور غير صحيحة.</span>
+            </div>
+
+            <form id="loginForm">
+                <div class="form-group" style="text-align: right;">
+                    <label for="loginUsername">اسم المستخدم</label>
+                    <input type="text" id="loginUsername" placeholder="ادخل اسم المستخدم الرئيسي..." required>
+                </div>
+                <div class="form-group" style="text-align: right;">
+                    <label for="loginPassword">كلمة المرور</label>
+                    <input type="password" id="loginPassword" placeholder="ادخل كلمة المرور..." required>
+                </div>
+                <button type="submit" class="btn btn-primary btn-block mt-20" style="padding: 14px;">تسجيل الدخول للنظام</button>
+            </form>
+            <div style="margin-top: 16px; padding-top: 14px; border-top: 1px dashed var(--border-glass); text-align: center; font-size: 12px; color: var(--text-muted); line-height: 1.8;">
+                لمشاركة نفس البيانات بين جميع المتصفحات على هذا الجهاز:<br>
+                <a href="downloads/Pharmacy_Local_Server.bat" download="Pharmacy_Local_Server.bat" style="color: var(--primary); font-weight: 700;">⬇ تحميل سيرفر المزامنة</a>
+                &nbsp;|&nbsp;
+                <a href="downloads/README_Run_Guide.txt" download="اقرأني_طريقة_التشغيل.txt" style="color: var(--primary); font-weight: 700;">📄 طريقة التشغيل</a>
+            </div>
+        </div>
+    </div>
+
+    <div class="app-container">
+        <!-- Sidebar Navigation -->
+        <aside class="sidebar">
+            <div class="sidebar-header">
+                <div class="pharmacy-brand">
+                    <div class="brand-logo-container" id="sidebarLogoContainer">
+                        <!-- Fallback SVG Pharmacy Logo -->
+                        <svg class="default-logo" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+                            <path d="M19 10.5V19C19 20.1046 18.1046 21 17 21H7C5.89543 21 5 20.1046 5 19V10.5M12 3V21M3 12H21M12 3L9 7M12 3L15 7" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+                        </svg>
+                    </div>
+                    <span class="pharmacy-name" id="sidebarPharmacyName">صيدلية الوفاء</span>
+                </div>
+            </div>
+            
+            <nav class="sidebar-nav">
+                <button class="nav-item active" data-tab="dashboard">
+                    <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <rect x="3" y="3" width="7" height="9" rx="1" />
+                        <rect x="14" y="3" width="7" height="5" rx="1" />
+                        <rect x="14" y="12" width="7" height="9" rx="1" />
+                        <rect x="3" y="16" width="7" height="5" rx="1" />
+                    </svg>
+                    <span>لوحة التحكم</span>
+                </button>
+                
+                <button class="nav-item" data-tab="cash">
+                    <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <rect x="2" y="4" width="20" height="16" rx="2" />
+                        <circle cx="12" cy="12" r="3" />
+                        <line x1="16" y1="12" x2="18" y2="12" />
+                        <line x1="6" y1="12" x2="8" y2="12" />
+                    </svg>
+                    <span>تسوية الكاش</span>
+                </button>
+                
+                <button class="nav-item" data-tab="deposits">
+                    <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <path d="M3 21h18M19 18v-8M5 18v-8M12 18v-8M12 3L3 8v2h18V8L12 3z" />
+                    </svg>
+                    <span>البنك وتقفيل الشهور</span>
+                </button>
+                
+                <button class="nav-item" data-tab="custody">
+                    <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <path d="M12 22c5.523 0 10-4.477 10-10S17.523 2 12 2 2 6.477 2 12s4.477 10 10 10z" />
+                        <path d="M12 6v6l4 2" />
+                    </svg>
+                    <span>إدارة العهدة</span>
+                </button>
+                
+                <button class="nav-item" data-tab="overtime" id="navItemOvertime">
+                    <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <circle cx="12" cy="12" r="10" />
+                        <path d="M12 6v6l4 2" />
+                        <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
+                        <circle cx="9" cy="7" r="4" />
+                    </svg>
+                    <span>الإضافي والرواتب</span>
+                </button>
+                
+                <button class="nav-item" data-tab="reports">
+                    <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <line x1="18" y1="20" x2="18" y2="10" />
+                        <line x1="12" y1="20" x2="12" y2="4" />
+                        <line x1="6" y1="20" x2="6" y2="14" />
+                    </svg>
+                    <span>التقارير المالية</span>
+                </button>
+                
+                <button class="nav-item" data-tab="users" id="navItemUsers" style="display: none;">
+                    <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2" />
+                        <circle cx="9" cy="7" r="4" />
+                        <path d="M23 21v-2a4 4 0 0 0-3-3.87" />
+                        <path d="M16 3.13a4 4 0 0 1 0 7.75" />
+                    </svg>
+                    <span>إدارة المستخدمين</span>
+                </button>
+
+                <button class="nav-item" data-tab="settings" id="navItemSettings">
+                    <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <circle cx="12" cy="12" r="3" />
+                        <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+                    </svg>
+                    <span>الإعدادات</span>
+                </button>
+
+                <button class="nav-item" data-tab="guide" id="navItemGuide">
+                    <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20" />
+                        <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z" />
+                        <line x1="8" y1="7" x2="16" y2="7" />
+                        <line x1="8" y1="11" x2="14" y2="11" />
+                    </svg>
+                    <span>معلومات تشغيل البرنامج</span>
+                </button>
+            </nav>
+            
+            <div class="logout-btn-container" id="logoutBtnContainer">
+                <button class="nav-item nav-item-logout" id="btnLogout">
+                    <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9" />
+                    </svg>
+                    <span>تسجيل الخروج</span>
+                </button>
+            </div>
+
+            <div class="sidebar-footer">
+                <p class="app-version">الإصدار 1.0.0</p>
+                <p class="app-developer">تطوير بواسطة Antigravity</p>
+            </div>
+        </aside>
+
+        <!-- Main Content Area -->
+        <main class="main-content">
+            <!-- Top Header -->
+            <header class="content-header">
+                <div class="welcome-section">
+                    <h1 class="page-title" id="pageTitle">لوحة التحكم</h1>
+                    <p class="current-date" id="headerCurrentDate">الاثنين، 1 يونيو 2026</p>
+                </div>
+                <div class="header-widgets">
+                    <button type="button" class="sync-status-badge" id="serverSyncBadge" onclick="switchTab('guide')" title="حالة مزامنة البيانات بين المتصفحات (اضغط لعرض التفاصيل)">
+                        <span class="sync-dot"></span>
+                        <span id="serverSyncText">جاري فحص المزامنة...</span>
+                    </button>
+                    <button class="theme-toggle-btn" id="themeToggleBtn" title="تبديل المظهر">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                            <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
+                        </svg>
+                    </button>
+                    <div class="header-stat">
+                        <span class="label">الشهر المالي الحالي:</span>
+                        <span class="val" id="activeMonthLabel">يونيو 2026</span>
+                    </div>
+                </div>
+            </header>
+
+            <!-- Notification Toast Container -->
+            <div class="toast-container" id="toastContainer"></div>
+
+            <!-- Dashboard Tab -->
+            <div class="tab-content active" id="tab-dashboard">
+                <!-- Metrics Grid -->
+                <div class="metrics-grid">
+                    <!-- Stat Card 1 -->
+                    <div class="metric-card card-primary">
+                        <div class="card-glow"></div>
+                        <div class="card-header-icon">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                <rect x="2" y="4" width="20" height="16" rx="2" />
+                                <line x1="12" y1="20" x2="12" y2="4" />
+                            </svg>
+                        </div>
+                        <div class="card-info">
+                            <span class="card-label">الكاش المتاح بالدرج (الحالي)</span>
+                            <h2 class="card-value font-number" id="dashAvailableCash">0.00 <span class="currency">ج.م</span></h2>
+                            <p class="card-subtext" id="dashOpeningBalanceInfo">رصيد افتتاحي للشهر: 0.00 ج.م</p>
+                        </div>
+                    </div>
+                    
+                    <!-- Stat Card System Cash -->
+                    <div class="metric-card card-system">
+                        <div class="card-glow"></div>
+                        <div class="card-header-icon">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                <rect x="2" y="3" width="20" height="14" rx="2" ry="2" />
+                                <line x1="8" y1="21" x2="16" y2="21" />
+                                <line x1="12" y1="17" x2="12" y2="21" />
+                            </svg>
+                        </div>
+                        <div class="card-info">
+                            <span class="card-label">إجمالي الكاش على السيستم (الحالي)</span>
+                            <h2 class="card-value font-number" id="dashSystemCash">0.00 <span class="currency">ج.م</span></h2>
+                            <p class="card-subtext" id="dashSystemOpeningBalanceInfo">رصيد افتتاحي للشهر: 0.00 ج.م</p>
+                        </div>
+                    </div>
+                    
+                    <!-- Stat Card 2 -->
+                    <div class="metric-card card-success">
+                        <div class="card-glow"></div>
+                        <div class="card-header-icon">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                <path d="M3 21h18M19 18v-8M5 18v-8M12 18v-8M12 3L3 8v2h18V8L12 3z" />
+                            </svg>
+                        </div>
+                        <div class="card-info">
+                            <span class="card-label">إجمالي إيداعات الشهر</span>
+                            <h2 class="card-value font-number" id="dashTotalDeposits">0.00 <span class="currency">ج.م</span></h2>
+                            <p class="card-subtext" id="dashDepositsCount">عدد العمليات: 0</p>
+                        </div>
+                    </div>
+
+                    <!-- Stat Card 3 -->
+                    <div class="metric-card card-warning">
+                        <div class="card-glow"></div>
+                        <div class="card-header-icon">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                <circle cx="12" cy="12" r="10" />
+                                <path d="M12 8v4l3 3" />
+                            </svg>
+                        </div>
+                        <div class="card-info">
+                            <span class="card-label">صافي فروقات الكاش</span>
+                            <h2 class="card-value font-number" id="dashTotalDiscrepancy">0.00 <span class="currency">ج.م</span></h2>
+                            <p class="card-subtext" id="dashDiscrepancyStatus">حالة الكاش: متوازن</p>
+                        </div>
+                    </div>
+
+                    <!-- Stat Card 4 -->
+                    <div class="metric-card card-info-box">
+                        <div class="card-glow"></div>
+                        <div class="card-header-icon">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                <path d="M12 22c5.523 0 10-4.477 10-10S17.523 2 12 2 2 6.477 2 12s4.477 10 10 10z" />
+                                <path d="M12 8v8M8 12h8" />
+                            </svg>
+                        </div>
+                        <div class="card-info">
+                            <span class="card-label">العهدة المتبقية</span>
+                            <h2 class="card-value font-number" id="dashRemainingCustody">0.00 <span class="currency">ج.م</span></h2>
+                            <p class="card-subtext" id="dashCustodySpentInfo">المصروف: 0.00 ج.م من أصل 0.00 ج.م</p>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Main Dashboard Sections -->
+                <div class="dashboard-details">
+                    <!-- Quick Actions & Summaries -->
+                    <div class="dashboard-right">
+                        <div class="section-card">
+                            <h3 class="card-title">إجراءات سريعة</h3>
+                            <div class="quick-buttons">
+                                <button class="btn btn-primary" onclick="switchTab('cash')">
+                                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14"/></svg>
+                                    <span>تسوية كاش يومية</span>
+                                </button>
+                                <button class="btn btn-success" onclick="switchTab('deposits')">
+                                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14"/></svg>
+                                    <span>إيداع بنكي جديد</span>
+                                </button>
+                                <button class="btn btn-warning" onclick="switchTab('custody')">
+                                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14"/></svg>
+                                    <span>تسجيل مصروف عهدة</span>
+                                </button>
+                            </div>
+                        </div>
+
+                        <div class="section-card mt-20">
+                            <h3 class="card-title">توزيع مصروفات العهدة (حسب الفئة)</h3>
+                            <div class="chart-replacement-container" id="custodyCategoryChart">
+                                <!-- Dynamic dynamic progress bars showing category breakdowns -->
+                                <div class="no-data-placeholder">لا توجد مصروفات مسجلة بعد في العهدة الحالية.</div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Recent Reconciliations & Deposits List -->
+                    <div class="dashboard-left">
+                        <div class="section-card">
+                            <h3 class="card-title">أحدث العمليات والأنشطة</h3>
+                            <div class="activity-timeline" id="recentActivityList">
+                                <!-- Dynamic Activities loaded by JS -->
+                                <div class="no-data-placeholder">لا توجد أنشطة مسجلة للشهر الحالي حتى الآن.</div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Cash Reconciliation Tab -->
+            <div class="tab-content" id="tab-cash">
+                <div class="two-column-layout">
+                    <!-- Input Form -->
+                    <div class="column-input">
+                        <!-- Previous Shift Comparison Card -->
+                        <div class="section-card mb-20" id="prevShiftCard">
+                            <h3 class="card-title text-primary" style="font-size: 15px; display: flex; align-items: center; gap: 8px;">
+                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="width: 18px; height: 18px;">
+                                    <circle cx="12" cy="12" r="10" />
+                                    <polyline points="12 6 12 12 16 14" />
+                                </svg>
+                                <span>الشيفت السابق (الرصيد الافتتاحي للدرج)</span>
+                            </h3>
+                            <div id="prevShiftInfoDetails" class="prev-shift-info-grid">
+                                <div class="no-data-placeholder" style="grid-column: span 2; padding: 15px 10px;">
+                                    جاري تحميل بيانات الشيفت السابق...
+                                </div>
+                            </div>
+                        </div>
+
+                        <div class="section-card">
+                            <h3 class="card-title">إدخال تسوية الكاش اليومية</h3>
+                            <form id="cashReconForm" style="margin-top: 15px;">
+                                 <div class="form-group-row">
+                                     <div class="form-group w-50">
+                                         <label for="reconDate">تاريخ التسوية</label>
+                                         <input type="date" id="reconDate" required>
+                                     </div>
+                                     <div class="form-group w-50">
+                                         <label for="reconTime">وقت التسوية</label>
+                                         <input type="time" id="reconTime" required>
+                                     </div>
+                                 </div>
+                                
+                                <div class="form-group">
+                                    <label for="systemCash" data-base-text="الكاش المسجل على السيستم">الكاش المسجل على السيستم (ج.م)</label>
+                                    <input type="number" id="systemCash" step="0.01" placeholder="0.00" required>
+                                </div>
+
+                                <div class="form-group">
+                                    <label for="drawerCash" data-base-text="إجمالي الكاش الفعلي بالدرج حالياً">إجمالي الكاش الفعلي بالدرج حالياً (ج.م)</label>
+                                    <div style="display: flex; gap: 10px; align-items: stretch;">
+                                        <input type="number" id="drawerCash" step="0.01" placeholder="0.00" required style="flex-grow: 1;">
+                                        <button type="button" class="btn-toggle-denom" id="btnToggleDenom" style="margin-top: 0; padding: 0 15px; height: auto;">
+                                            🧮 عدّ الفلوس
+                                        </button>
+                                    </div>
+                                    <small class="form-help-text">اكتب إجمالي المبلغ الموجود بالدرج حالياً بالكامل (شاملاً الرصيد السابق) أو استخدم حاسبة فئات النقد لعد الفلوس تلقائياً.</small>
+                                </div>
+
+                                <!-- Collapsible Denomination Counter -->
+                                <div class="denom-counter-section" id="denomCounterSection">
+                                    <div class="denom-counter-header">
+                                        <span class="denom-counter-title">حاسبة فئات النقد بالدرج</span>
+                                        <button type="button" class="btn-action-delete" id="btnClearDenoms" title="تصفير الأعداد" style="padding: 2px 8px; font-size: 11px; display: inline-flex; align-items: center; gap: 4px;">
+                                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="width: 12px; height: 12px;"><path d="M3 6h18M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>
+                                            تصفير
+                                        </button>
+                                    </div>
+                                    <div class="denom-grid">
+                                         <div class="denom-row">
+                                             <span class="denom-label">500 ج.م</span>
+                                             <div class="denom-input-container">
+                                                 <input type="number" class="denom-input" data-denom="500" min="0" placeholder="0">
+                                             </div>
+                                             <span class="denom-total-label" id="denom-total-500">0.00</span>
+                                         </div>
+                                         <div class="denom-row">
+                                            <span class="denom-label">200 ج.م</span>
+                                            <div class="denom-input-container">
+                                                <input type="number" class="denom-input" data-denom="200" min="0" placeholder="0">
+                                            </div>
+                                            <span class="denom-total-label" id="denom-total-200">0.00</span>
+                                        </div>
+                                        <div class="denom-row">
+                                            <span class="denom-label">100 ج.م</span>
+                                            <div class="denom-input-container">
+                                                <input type="number" class="denom-input" data-denom="100" min="0" placeholder="0">
+                                            </div>
+                                            <span class="denom-total-label" id="denom-total-100">0.00</span>
+                                        </div>
+                                        <div class="denom-row">
+                                            <span class="denom-label">50 ج.م</span>
+                                            <div class="denom-input-container">
+                                                <input type="number" class="denom-input" data-denom="50" min="0" placeholder="0">
+                                            </div>
+                                            <span class="denom-total-label" id="denom-total-50">0.00</span>
+                                        </div>
+                                        <div class="denom-row">
+                                            <span class="denom-label">20 ج.م</span>
+                                            <div class="denom-input-container">
+                                                <input type="number" class="denom-input" data-denom="20" min="0" placeholder="0">
+                                            </div>
+                                            <span class="denom-total-label" id="denom-total-20">0.00</span>
+                                        </div>
+                                        <div class="denom-row">
+                                            <span class="denom-label">10 ج.م</span>
+                                            <div class="denom-input-container">
+                                                <input type="number" class="denom-input" data-denom="10" min="0" placeholder="0">
+                                            </div>
+                                            <span class="denom-total-label" id="denom-total-10">0.00</span>
+                                        </div>
+                                        <div class="denom-row">
+                                            <span class="denom-label">5 ج.م</span>
+                                            <div class="denom-input-container">
+                                                <input type="number" class="denom-input" data-denom="5" min="0" placeholder="0">
+                                            </div>
+                                            <span class="denom-total-label" id="denom-total-5">0.00</span>
+                                        </div>
+                                        <div class="denom-row">
+                                             <span class="denom-label">2 ج.م</span>
+                                             <div class="denom-input-container">
+                                                 <input type="number" class="denom-input" data-denom="2" min="0" placeholder="0">
+                                             </div>
+                                             <span class="denom-total-label" id="denom-total-2">0.00</span>
+                                         </div>
+                                        <div class="denom-row">
+                                            <span class="denom-label">1 ج.م</span>
+                                            <div class="denom-input-container">
+                                                <input type="number" class="denom-input" data-denom="1" min="0" placeholder="0">
+                                            </div>
+                                            <span class="denom-total-label" id="denom-total-1">0.00</span>
+                                        </div>
+                                        <div class="denom-row">
+                                            <span class="denom-label">0.5 ج.م</span>
+                                            <div class="denom-input-container">
+                                                <input type="number" class="denom-input" data-denom="0.5" min="0" placeholder="0">
+                                            </div>
+                                            <span class="denom-total-label" id="denom-total-0.5">0.00</span>
+                                        </div>
+                                        <div class="denom-row">
+                                            <span class="denom-label">0.25 ج.م</span>
+                                            <div class="denom-input-container">
+                                                <input type="number" class="denom-input" data-denom="0.25" min="0" placeholder="0">
+                                            </div>
+                                            <span class="denom-total-label" id="denom-total-0.25">0.00</span>
+                                        </div>
+                                    </div>
+                                    <div class="denom-summary-row">
+                                        <span style="font-size: 12px; font-weight: 700;">إجمالي الفئات النقدية:</span>
+                                        <span id="denomCountedTotal" class="font-number text-success font-bold" style="font-size: 13.5px;">0.00 ج.م</span>
+                                    </div>
+                                </div>
+
+                                <!-- Dynamic calculations preview -->
+                                <div class="live-calc-box" id="reconLiveCalcBox" style="margin-top: 15px;">
+                                    <div class="calc-row">
+                                        <span>كاش الشيفت السابق (الافتتاحي):</span>
+                                        <span id="livePrevShiftCashVal" class="font-number">0.00 ج.م</span>
+                                    </div>
+                                    <div class="calc-row">
+                                        <span>مبيعات السيستم اليوم (+):</span>
+                                        <span id="liveSystemCashVal" class="font-number">0.00 ج.م</span>
+                                    </div>
+                                    <div class="calc-row">
+                                        <span>إيداعات اليوم البنكية (-):</span>
+                                        <span id="liveTodayDepositsVal" class="font-number">0.00 ج.م</span>
+                                    </div>
+                                    <div class="calc-row" id="liveTodayDrawerExpRow" style="display: none;">
+                                        <span>مصروفات عهدة من الدرج (-):</span>
+                                        <span id="liveTodayDrawerExpVal" class="font-number text-warning">0.00 ج.م</span>
+                                    </div>
+                                    <div class="calc-row" style="border-top: 1px dashed var(--border-glass); padding-top: 6px; margin-top: 2px;">
+                                        <span>الكاش المتوقع بالدرج:</span>
+                                        <span id="liveExpectedDrawerCashVal" class="font-number font-bold text-info">0.00 ج.م</span>
+                                    </div>
+                                    <div class="calc-row">
+                                        <span>كاش اليوم الفعلي (الزيادة بالدرج):</span>
+                                        <span id="liveTodayActualCashVal" class="font-number">0.00 ج.م</span>
+                                    </div>
+                                    <div class="calc-row" style="border-top: 1px dashed var(--border-glass); padding-top: 6px; margin-top: 2px;">
+                                        <span>الفارق النهائي (العجز/الزيادة):</span>
+                                        <span id="liveDifferenceVal" class="font-number">0.00 ج.م</span>
+                                    </div>
+                                    <div class="calc-row status-row" style="border-top: 1.5px solid var(--border-glass); padding-top: 8px; margin-top: 4px;">
+                                        <span>الحالة المتوقعة:</span>
+                                        <span id="liveStatusVal" class="status-badge status-gray">في انتظار الإدخال</span>
+                                    </div>
+                                </div>
+
+                                <div class="form-group">
+                                    <label for="reconNotes">ملاحظات / أسباب الفروقات</label>
+                                    <textarea id="reconNotes" rows="3" placeholder="اكتب أي تفاصيل أخرى أو مبررات للعجز أو الزيادة هنا..."></textarea>
+                                </div>
+
+                                <button type="submit" class="btn btn-primary btn-block">حفظ التسوية اليومية</button>
+                                <button type="button" class="btn btn-secondary btn-block mt-10" id="btnCancelReconEdit" style="display: none;">إلغاء التعديل</button>
+                            </form>
+                        </div>
+                    </div>
+
+                    <!-- History / Records Table -->
+                    <div class="column-table">
+                        <div class="section-card h-full">
+                            <div class="card-header-flex" style="flex-wrap: wrap; gap: 10px;">
+                                <h3 class="card-title" id="reconTableTitle">سجل التسويات اليومية للشهر الحالي</h3>
+                                <div style="display: flex; gap: 10px; align-items: center; flex-wrap: wrap;">
+                                    <div style="display: flex; gap: 5px; align-items: center;">
+                                        <span style="font-size: 13px; color: var(--text-secondary);">عرض الشهر:</span>
+                                        <select id="reconMonthSelect" class="inline-select-control">
+                                            <!-- Dynamically populated -->
+                                        </select>
+                                    </div>
+                                    <button type="button" id="btnExportReconsPDF" class="btn btn-danger btn-sm" style="display: inline-flex; align-items: center; gap: 5px;">
+                                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="width: 14px; height: 14px;">
+                                            <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
+                                            <polyline points="14 2 14 8 20 8"/>
+                                        </svg>
+                                        <span>طباعة التسويات PDF</span>
+                                    </button>
+                                    <div class="search-box">
+                                        <input type="text" id="reconSearch" placeholder="بحث بالتاريخ أو الملاحظات...">
+                                    </div>
+                                </div>
+                            </div>
+                            
+                            <div class="table-container scrollable-y mt-15">
+                                <table class="custom-table" id="reconTable">
+                                    <thead>
+                                        <tr>
+                                            <th>التاريخ</th>
+                                            <th>الكاش بالسيستم</th>
+                                            <th>الكاش الفعلي بالدرج</th>
+                                            <th>الفروقات</th>
+                                            <th>الحالة</th>
+                                            <th>المسؤول</th>
+                                            <th>ملاحظات</th>
+                                            <th>العمليات</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody id="reconTableBody">
+                                        <!-- Dynamic rows generated by JS -->
+                                        <tr>
+                                            <td colspan="8" class="text-center text-muted py-20">لا توجد تسويات مسجلة لهذا الشهر بعد.</td>
+                                        </tr>
+                                    </tbody>
+                                </table>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Deposits & Monthly Closing Tab -->
+            <div class="tab-content" id="tab-deposits">
+                <div class="two-column-layout">
+                    <!-- Deposits forms -->
+                    <div class="column-input">
+                        <!-- Deposit Form -->
+                        <div class="section-card">
+                            <h3 class="card-title">تسجيل إيداع بنكي جديد</h3>
+                            <p class="section-subtitle">سيتم خصم هذا المبلغ فوراً من الكاش المتاح بالدرج.</p>
+                            
+                            <form id="depositForm" class="mt-15">
+                                <div class="form-group">
+                                    <label for="depositDate">تاريخ الإيداع</label>
+                                    <input type="date" id="depositDate" required>
+                                </div>
+                                
+                                <div class="form-group">
+                                    <label for="depositAmount" data-base-text="مبلغ الإيداع">مبلغ الإيداع (ج.م)</label>
+                                    <input type="number" id="depositAmount" step="50" min="50" placeholder="0 (من مضاعفات 50 فقط)" required>
+                                    <div style="display: flex; align-items: center; gap: 8px; margin-top: 8px;">
+                                        <input type="checkbox" id="allowNonFifty" style="width: auto; margin: 0; cursor: pointer;">
+                                        <label for="allowNonFifty" style="margin: 0; font-size: 12px; font-weight: normal; cursor: pointer; user-select: none;">إيداع لغير مضاعفات الـ 50 (تقفيل الشهر أو كسور)</label>
+                                    </div>
+                                    <small class="form-help-text" id="depositMaxHint">⚠️ يجب أن يكون المبلغ من مضاعفات الـ 50 (50، 100، 150...) — أقصى كاش متاح: 0.00 ج.م</small>
+                                </div>
+
+                                <div class="form-group">
+                                    <label for="depositRef">المرجع / اسم البنك / رقم الحوالة</label>
+                                    <input type="text" id="depositRef" placeholder="مثال: البنك الأهلي - رقم عملية 4512" required>
+                                </div>
+
+                                <button type="submit" class="btn btn-success btn-block">تأكيد عملية الإيداع</button>
+                                <button type="button" class="btn btn-secondary btn-block mt-10" id="btnCancelDepositEdit" style="display: none;">إلغاء التعديل</button>
+                            </form>
+                        </div>
+
+                        <!-- Month closing Card -->
+                        <div class="section-card mt-20 border-danger-soft" id="cashMonthClosingCard">
+                            <h3 class="card-title text-danger">تقفيل الشهر وترحيل الرصيد</h3>
+                            <p class="section-subtitle">إغلاق الدورة المالية للشهر الحالي وترحيل المبالغ المتبقية كفكة أو المبالغ التي لا يمكن إيداعها للشهر التالي.</p>
+                            
+                            <div class="closing-summary-box mt-15" id="closingSummaryBox">
+                                <div class="summary-item" style="align-items: center;">
+                                    <span>اختر الشهر للتقفيل:</span>
+                                    <select id="closeMonthSelect" class="inline-select-control" style="width: auto; padding: 4px 8px; margin: 0;">
+                                        <!-- Will be populated dynamically -->
+                                    </select>
+                                </div>
+                                <div class="summary-item" style="align-items: center;">
+                                    <span>تاريخ التقفيل:</span>
+                                    <input type="date" id="closeMonthDate" class="inline-select-control font-number" style="width: auto; padding: 4px 8px; margin: 0;" required>
+                                </div>
+                                <div class="summary-item">
+                                    <span>الكاش المتاح بالدرج:</span>
+                                    <span id="closeAvailableCash" class="font-number font-bold text-success">0.00 ج.م</span>
+                                </div>
+                                <div class="summary-item">
+                                    <span>الكاش المسجل بالسيستم:</span>
+                                    <span id="closeSystemCash" class="font-number font-bold text-info">0.00 ج.م</span>
+                                </div>
+                                <div class="summary-item highlight-box">
+                                    <span>الرصيد المرحل للشهر التالي:</span>
+                                    <span id="closeCarriedOverAmount" class="font-number font-bold text-primary">0.00 ج.م</span>
+                                </div>
+                            </div>
+
+                            <button id="btnMonthClose" class="btn btn-danger btn-block mt-15">تقفيل الشهر وترحيل الرصيد تلقائياً</button>
+                        </div>
+                    </div>
+
+                    <!-- Deposit History & Closed Months History -->
+                    <div class="column-table">
+                        <!-- Deposit History -->
+                        <div class="section-card">
+                            <div class="card-header-flex" style="flex-wrap: wrap; gap: 10px;">
+                                <h3 class="card-title" id="depositsTableTitle">سجل عمليات الإيداع البنكي للشهر الحالي</h3>
+                                <div style="display: flex; gap: 5px; align-items: center;">
+                                    <span style="font-size: 13px; color: var(--text-secondary);">عرض الشهر:</span>
+                                    <select id="depositMonthSelect" class="inline-select-control">
+                                        <!-- Dynamically populated -->
+                                    </select>
+                                </div>
+                            </div>
+                            <div class="table-container scrollable-y mt-15" style="max-height: 250px;">
+                                <table class="custom-table" id="depositsTable">
+                                    <thead>
+                                        <tr>
+                                            <th>التاريخ</th>
+                                            <th>مبلغ الإيداع</th>
+                                            <th>اسم البنك / المرجع</th>
+                                            <th>المسؤول</th>
+                                            <th>العمليات</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody id="depositsTableBody">
+                                        <tr>
+                                            <td colspan="5" class="text-center text-muted py-15">لا توجد إيداعات مسجلة لهذا الشهر بعد.</td>
+                                        </tr>
+                                    </tbody>
+                                </table>
+                            </div>
+                        </div>
+
+                        <!-- Closed Months History -->
+                        <div class="section-card mt-20">
+                            <h3 class="card-title">سجل الشهور المقفلة السابقة</h3>
+                            <div class="table-container scrollable-y mt-15" style="max-height: 250px;">
+                                <table class="custom-table" id="closedMonthsTable">
+                                    <thead>
+                                        <tr>
+                                            <th>الشهر المقفل</th>
+                                            <th>تاريخ الإغلاق</th>
+                                            <th>إجمالي الإيداعات</th>
+                                            <th>المرحّل (الدرج)</th>
+                                            <th>المرحّل (السيستم)</th>
+                                            <th>حالة الشهر</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody id="closedMonthsTableBody">
+                                        <tr>
+                                            <td colspan="6" class="text-center text-muted py-15">لا توجد شهور مقفلة سابقة حتى الآن.</td>
+                                        </tr>
+                                    </tbody>
+                                </table>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Petty Cash / Custody Tab -->
+            <div class="tab-content" id="tab-custody">
+                <!-- Month selector & Close Month button for custody -->
+                <div class="card-header-flex mb-20" style="background: rgba(255,255,255,0.02); border: 1.5px solid var(--border-glass); padding: 15px; border-radius: var(--radius-md); flex-wrap: wrap; gap: 15px; justify-content: space-between; align-items: center;">
+                    <div style="display: flex; gap: 15px; align-items: center; flex-wrap: wrap;">
+                        <div style="display: flex; gap: 5px; align-items: center;">
+                            <span style="font-size: 13px; color: var(--text-secondary);">عرض شهر العهدة:</span>
+                            <select id="custodyMonthSelect" class="inline-select-control">
+                                <!-- Dynamically populated -->
+                            </select>
+                        </div>
+                        <span id="custodyMonthStatusText"></span>
+                    </div>
+                    <div id="custodyCloseControls" style="display: flex; gap: 10px; align-items: center; flex-wrap: wrap;">
+                        <span style="font-size: 12.5px; color: var(--text-secondary);">تاريخ التقفيل:</span>
+                        <input type="date" id="custodyCloseDate" class="inline-select-control font-number" style="padding: 4px 8px;">
+                        <button type="button" id="btnCustodyMonthClose" class="btn btn-primary btn-sm" style="margin: 0;">
+                            🔒 تقفيل شهر العهدة وترحيل الرصيد
+                        </button>
+                    </div>
+                </div>
+
+                <!-- Custody metrics -->
+                <div class="custody-stats-grid mb-20">
+                    <div class="custody-stat-box">
+                        <span class="label">إجمالي العهدة المسلّمة</span>
+                        <h3 class="value text-primary font-number" id="custodyTotalReceived">0.00 <span class="unit">ج.م</span></h3>
+                        <small class="text-muted" id="custodyOpeningInfo" style="display: block; font-size: 11px; margin-top: 4px;">مرحل من السابق: 0.00 ج.م</small>
+                    </div>
+                    <div class="custody-stat-box">
+                        <span class="label">إجمالي المصروف (شامل الضريبة)</span>
+                        <h3 class="value text-warning font-number" id="custodyTotalSpent">0.00 <span class="unit">ج.م</span></h3>
+                        <small class="text-muted" id="custodySpentSourceInfo" style="display: none; font-size: 11px; margin-top: 4px;"></small>
+                    </div>
+                    <div class="custody-stat-box">
+                        <span class="label">المتبقي من العهدة</span>
+                        <h3 class="value text-success font-number" id="custodyRemaining">0.00 <span class="unit">ج.م</span></h3>
+                    </div>
+                    <div class="custody-stat-box">
+                        <span class="label">إجمالي الضرائب المدفوعة</span>
+                        <h3 class="value text-info font-number" id="custodyTotalTax">0.00 <span class="unit">ج.م</span></h3>
+                    </div>
+                </div>
+
+                <div class="two-column-layout">
+                    <!-- Custody Forms -->
+                    <div class="column-input">
+                        <!-- Add Custody Received Form -->
+                        <div class="section-card">
+                            <h3 class="card-title text-primary">تسجيل استلام دفعة عهدة جديدة</h3>
+                            <form id="custodyReceivedForm" class="mt-15">
+                                <div class="form-group-row">
+                                    <div class="form-group w-50">
+                                        <label for="custodyRecDate">تاريخ الاستلام</label>
+                                        <input type="date" id="custodyRecDate" required>
+                                    </div>
+                                    <div class="form-group w-50">
+                                        <label for="custodyRecAmount" data-base-text="المبلغ المستلم">المبلغ المستلم (ج.م)</label>
+                                        <input type="number" id="custodyRecAmount" step="0.01" min="0.01" placeholder="0.00" required>
+                                    </div>
+                                </div>
+                                <div class="form-group">
+                                    <label for="custodyRecPerson">اسم الشخص المستلم للعهدة</label>
+                                    <input type="text" id="custodyRecPerson" placeholder="مثال: د. أحمد (الصيدلي المناوب)" required>
+                                </div>
+                                <button type="submit" class="btn btn-primary btn-block" id="btnCustodyRecSubmit">حفظ دفعة العهدة</button>
+                                <button type="button" class="btn btn-secondary btn-block mt-10" id="btnCancelCustodyRecEdit" style="display: none;">إلغاء التعديل</button>
+                            </form>
+                        </div>
+
+                        <!-- Record Expense Form -->
+                        <div class="section-card mt-20">
+                            <h3 class="card-title text-warning">تسجيل مصروف جديد من العهدة</h3>
+                            <form id="custodyExpenseForm" class="mt-15">
+                                <div class="form-group" id="expPaymentSourceGroup" style="display: none;">
+                                    <label for="expPaymentSource">مصدر الصرف المالي</label>
+                                    <select id="expPaymentSource">
+                                        <option value="custody">الصرف من رصيد العهدة المستلمة</option>
+                                        <option value="drawer">الصرف مباشرة من الكاش المتاح بالدرج</option>
+                                    </select>
+                                    <small class="form-help-text mt-5" id="expSourceBalanceHint">المتاح حالياً في العهدة: 0.00 ج.م</small>
+                                </div>
+
+                                <div class="form-group-row">
+                                    <div class="form-group w-50">
+                                        <label for="expDate">تاريخ الصرف</label>
+                                        <input type="date" id="expDate" required>
+                                    </div>
+                                    <div class="form-group w-50">
+                                        <label for="expTotalAmount">الإجمالي شامل الضريبة</label>
+                                        <input type="number" id="expTotalAmount" step="0.01" min="0" placeholder="0.00">
+                                    </div>
+                                </div>
+
+                                <div class="form-group-row">
+                                    <div class="form-group w-50">
+                                        <label for="expAmount">المبلغ الصافي (قبل الضريبة)</label>
+                                        <input type="number" id="expAmount" step="0.01" min="0" placeholder="0.00" required>
+                                    </div>
+                                    <div class="form-group w-50">
+                                        <label for="expTaxType">نوع حساب الضريبة</label>
+                                        <select id="expTaxType">
+                                            <option value="percent">نسبة مئوية (%)</option>
+                                            <option value="amount">قيمة ثابتة (ج.م)</option>
+                                            <option value="none">بدون ضريبة</option>
+                                        </select>
+                                    </div>
+                                </div>
+
+                                <div class="form-group-row">
+                                    <div class="form-group w-50" id="expTaxValueGroup">
+                                        <label for="expTaxValue" id="expTaxValueLabel">نسبة الضريبة (%)</label>
+                                        <input type="number" id="expTaxValue" step="0.01" min="0" value="15" placeholder="15">
+                                    </div>
+                                </div>
+
+                                <div class="live-calc-box" id="expenseLiveCalcBox">
+                                    <div class="calc-row">
+                                        <span>قيمة الضريبة المحسوبة:</span>
+                                        <span id="expLiveTaxVal" class="font-number">0.00 ج.م</span>
+                                    </div>
+                                    <div class="calc-row font-bold text-warning">
+                                        <span>الإجمالي شامل الضريبة:</span>
+                                        <span id="expLiveTotalVal" class="font-number">0.00 ج.م</span>
+                                    </div>
+                                    <div class="calc-row text-muted" id="expenseLimitWarning" style="display: none; color: #ff4a4a !important; font-size: 11px;">
+                                        <span id="expenseLimitWarningText">تنبيه: المبلغ الإجمالي يتجاوز العهدة المتاحة!</span>
+                                    </div>
+                                </div>
+
+                                <div class="form-group-row">
+                                    <div class="form-group w-50">
+                                        <label for="expDestination">جهة الصرف (المستفيد)</label>
+                                        <input type="text" id="expDestination" placeholder="مثال: شركة صيانة التكييف / البائع" required>
+                                    </div>
+                                    <div class="form-group w-50">
+                                        <label for="expCategory">نوع / تصنيف المصروف</label>
+                                        <select id="expCategory" required>
+                                            <option value="مشتريات طارئة">مشتريات طارئة</option>
+                                            <option value="صيانة وإصلاحات">صيانة وإصلاحات</option>
+                                            <option value="فواتير وخدمات">فواتير وخدمات (كهرباء/ماء/إنترنت)</option>
+                                            <option value="أدوات مكتبية ونظافة">أدوات مكتبية ونظافة</option>
+                                            <option value="ضيافة ونثريات">ضيافة ونثريات</option>
+                                            <option value="رسوم حكومية وتراخيص">رسوم حكومية وتراخيص</option>
+                                            <option value="أخرى">أخرى</option>
+                                        </select>
+                                    </div>
+                                </div>
+
+                                <div class="form-group">
+                                    <label for="expNotes">تفاصيل الفاتورة / الوصف</label>
+                                    <input type="text" id="expNotes" placeholder="مثال: شراء أدوات تنظيف وتطهير للفروع أو رقم فاتورة..." required>
+                                </div>
+
+                                <button type="submit" class="btn btn-warning btn-block" id="btnExpenseSubmit">تأكيد تسجيل المصروف</button>
+                                <button type="button" class="btn btn-secondary btn-block mt-10" id="btnCancelExpenseEdit" style="display: none;">إلغاء التعديل</button>
+                            </form>
+                        </div>
+                    </div>
+
+                    <!-- Expenses List & PDF export -->
+                    <div class="column-table">
+                        <div class="section-card">
+                            <div class="card-header-flex">
+                                <h3 class="card-title">تفاصيل وسجل مصروفات العهدة</h3>
+                                <button id="btnExportPDF" class="btn btn-danger btn-sm">
+                                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="width: 14px; height: 14px; margin-left: 5px;">
+                                        <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
+                                        <polyline points="14 2 14 8 20 8"/>
+                                        <line x1="16" y1="13" x2="8" y2="13"/>
+                                        <line x1="16" y1="17" x2="8" y2="17"/>
+                                        <polyline points="10 9 9 9 8 9"/>
+                                    </svg>
+                                    <span>تصدير تقرير PDF العهدة</span>
+                                </button>
+                            </div>
+
+                            <div class="filters-row mt-15">
+                                <div class="filter-item">
+                                    <select id="filterCategory">
+                                        <option value="">جميع التصنيفات</option>
+                                        <option value="مشتريات طارئة">مشتريات طارئة</option>
+                                        <option value="صيانة وإصلاحات">صيانة وإصلاحات</option>
+                                        <option value="فواتير وخدمات">فواتير وخدمات</option>
+                                        <option value="أدوات مكتبية ونظافة">أدوات مكتبية ونظافة</option>
+                                        <option value="ضيافة ونثريات">ضيافة ونثريات</option>
+                                        <option value="رسوم حكومية وتراخيص">رسوم حكومية وتراخيص</option>
+                                        <option value="أخرى">أخرى</option>
+                                    </select>
+                                </div>
+                                <div class="filter-item">
+                                    <input type="text" id="searchExpense" placeholder="بحث بالجهة أو الوصف...">
+                                </div>
+                            </div>
+
+                            <div class="table-container scrollable-y mt-15" style="max-height: 480px;">
+                                <table class="custom-table" id="expensesTable">
+                                    <thead>
+                                        <tr>
+                                            <th>التاريخ</th>
+                                            <th>جهة الصرف</th>
+                                            <th>التصنيف</th>
+                                            <th>الصافي</th>
+                                            <th>الضريبة</th>
+                                            <th>الإجمالي</th>
+                                            <th>المسؤول</th>
+                                            <th>الوصف</th>
+                                            <th>العمليات</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody id="expensesTableBody">
+                                        <tr>
+                                            <td colspan="9" class="text-center text-muted py-20">لا توجد مصروفات مسجلة في العهدة الحالية.</td>
+                                        </tr>
+                                    </tbody>
+                                </table>
+                            </div>
+                        </div>
+
+                        <!-- Custody Received History Card -->
+                        <div class="section-card mt-20">
+                            <h3 class="card-title text-primary">سجل دفعات العهدة المستلمة</h3>
+                            <div class="table-container scrollable-y mt-15" style="max-height: 240px;">
+                                <table class="custom-table" id="custodyReceivedTable">
+                                    <thead>
+                                        <tr>
+                                            <th>التاريخ</th>
+                                            <th>المبلغ المستلم</th>
+                                            <th>المستلم</th>
+                                            <th>المسؤول</th>
+                                            <th>العمليات</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody id="custodyReceivedTableBody">
+                                        <tr>
+                                            <td colspan="5" class="text-center text-muted py-15">لا توجد دفعات عهدة مسجلة في هذا الشهر.</td>
+                                        </tr>
+                                    </tbody>
+                                </table>
+                            </div>
+                        </div>
+
+                        <!-- Closed Custody Months History Card -->
+                        <div class="section-card mt-20">
+                            <h3 class="card-title">سجل شهور العهدة المقفلة السابقة</h3>
+                            <div class="table-container scrollable-y mt-15" style="max-height: 240px;">
+                                <table class="custom-table" id="closedCustodyMonthsTable">
+                                    <thead>
+                                        <tr>
+                                            <th>الشهر المقفل</th>
+                                            <th>تاريخ الإغلاق</th>
+                                            <th>المسلّم</th>
+                                            <th>المصروف</th>
+                                            <th>الرصيد المرحّل</th>
+                                            <th>حالة الشهر</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody id="closedCustodyMonthsTableBody">
+                                        <tr>
+                                            <td colspan="6" class="text-center text-muted py-15">لا توجد شهور عهدة مقفلة سابقة حتى الآن.</td>
+                                        </tr>
+                                    </tbody>
+                                </table>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Users Management Tab -->
+            <div class="tab-content" id="tab-users">
+                <div class="two-column-layout">
+                    <!-- User Form Column -->
+                    <div class="column-input">
+                        <div class="section-card">
+                            <h3 class="card-title" id="userFormTitle">إضافة مستخدم جديد</h3>
+                            <p class="section-subtitle">إضافة حساب لصيدلي أو كاشير آخر وتحديد صلاحيات الوصول للنظام.</p>
+                            
+                            <form id="userForm" class="mt-15">
+                                <input type="hidden" id="userId">
+                                <div class="form-group">
+                                    <label for="userUsername">اسم المستخدم</label>
+                                    <input type="text" id="userUsername" placeholder="اسم المستخدم (مثال: احمد)..." required>
+                                </div>
+                                <div class="form-group">
+                                    <label for="userPassword">كلمة المرور</label>
+                                    <input type="password" id="userPassword" placeholder="ادخل كلمة المرور..." required>
+                                </div>
+                                <div class="form-group">
+                                    <label for="userRole">رتبة وصلاحية الوصول</label>
+                                    <select id="userRole" required>
+                                        <option value="cashier">كاشير / صيدلي (صلاحيات محدودة)</option>
+                                        <option value="admin">مدير النظام (صلاحيات كاملة)</option>
+                                    </select>
+                                </div>
+                                <button type="submit" class="btn btn-primary btn-block" id="btnUserSubmit">حفظ بيانات الحساب</button>
+                                <button type="button" class="btn btn-secondary btn-block mt-10" id="btnCancelUserEdit" style="display: none;">إلغاء التعديل</button>
+                            </form>
+                        </div>
+                    </div>
+
+                    <!-- Users List Column -->
+                    <div class="column-table">
+                        <div class="section-card">
+                            <h3 class="card-title">قائمة الحسابات والمستخدمين</h3>
+                            <div class="table-container scrollable-y mt-15" style="max-height: 250px;">
+                                <table class="custom-table" id="usersTable">
+                                    <thead>
+                                        <tr>
+                                            <th>اسم المستخدم</th>
+                                            <th>الرتبة</th>
+                                            <th>العمليات</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody id="usersTableBody">
+                                        <!-- Dynamically generated by JS -->
+                                    </tbody>
+                                </table>
+                            </div>
+                        </div>
+
+                        <!-- System Activity Audit Logs Section (Only for "admin") -->
+                        <div class="section-card mt-20" id="sectionSystemLogs" style="display: none;">
+                            <h3 class="card-title text-danger">سجل العمليات والرقابة للبرنامج</h3>
+                            <p class="section-subtitle text-muted">يعرض كافة التحركات والعمليات المالية والأمنية التي قام بها المستخدمون الآخرون.</p>
+                            <div class="table-container scrollable-y mt-15" style="max-height: 300px;">
+                                <table class="custom-table" id="activityLogsTable">
+                                    <thead>
+                                        <tr>
+                                            <th>التوقيت</th>
+                                            <th>المسؤول</th>
+                                            <th>نوع العملية</th>
+                                            <th>التفاصيل</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody id="activityLogsTableBody">
+                                        <!-- Dynamically generated by JS -->
+                                        <tr>
+                                            <td colspan="4" class="text-center text-muted py-15">لا توجد عمليات مسجلة بالسجل بعد.</td>
+                                        </tr>
+                                    </tbody>
+                                </table>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Settings Tab -->
+            <div class="tab-content" id="tab-settings">
+                <div class="two-column-layout">
+                    <!-- Configuration Form -->
+                    <div class="column-input">
+                        <div class="section-card">
+                            <h3 class="card-title">إعدادات الصيدلية والبرنامج</h3>
+                            <p class="section-subtitle">تعديل اسم الصيدلية وتخصيص الشعار الذي سيظهر في لوحة التحكم وفي ترويسة التقارير المصدرة.</p>
+                            
+                            <form id="settingsForm" class="mt-15">
+                                <div class="form-group">
+                                    <label for="settingsPharmacyName">اسم الصيدلية</label>
+                                    <input type="text" id="settingsPharmacyName" placeholder="مثال: صيدلية الوفاء النموذجية" required>
+                                </div>
+
+                                <div class="form-group-row">
+                                    <div class="form-group w-50">
+                                        <label for="settingsCountry">الدولة / البلد</label>
+                                        <select id="settingsCountry" required>
+                                            <option value="مصر">مصر</option>
+                                            <option value="السعودية">المملكة العربية السعودية</option>
+                                            <option value="الإمارات">الإمارات العربية المتحدة</option>
+                                            <option value="الكويت">الكويت</option>
+                                            <option value="قطر">قطر</option>
+                                            <option value="الأردن">الأردن</option>
+                                            <option value="أخرى">بلد آخر</option>
+                                        </select>
+                                    </div>
+                                    <div class="form-group w-50">
+                                        <label for="settingsCurrency">العملة ورمز الصرف</label>
+                                        <select id="settingsCurrency" required>
+                                            <option value="ج.م">جنيه مصري (ج.م)</option>
+                                            <option value="ر.س">ريال سعودي (ر.س)</option>
+                                            <option value="د.إ">درهم إماراتي (د.إ)</option>
+                                            <option value="د.ك">دينار كويتي (د.ك)</option>
+                                            <option value="ر.ق">ريال قطري (ر.ق)</option>
+                                            <option value="د.أ">دينار أردني (د.أ)</option>
+                                            <option value="$">دولار أمريكي ($)</option>
+                                        </select>
+                                    </div>
+                                </div>
+
+                                <div class="form-group">
+                                    <label>لوجو الصيدلية الحالي</label>
+                                    <div class="logo-upload-zone">
+                                        <div class="logo-preview-container" id="settingsLogoPreview">
+                                            <!-- Dynamic preview loaded by JS -->
+                                            <svg class="default-logo" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+                                                <path d="M19 10.5V19C19 20.1046 18.1046 21 17 21H7C5.89543 21 5 20.1046 5 19V10.5M12 3V21M3 12H21M12 3L9 7M12 3L15 7" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+                                            </svg>
+                                        </div>
+                                        <div class="upload-controls">
+                                            <label for="logoFileInput" class="btn btn-secondary btn-sm" style="cursor: pointer;">تغيير الشعار</label>
+                                            <input type="file" id="logoFileInput" accept="image/*" style="display: none;">
+                                            <button type="button" class="btn btn-danger btn-sm" id="btnResetLogo" style="display: none;">حذف الشعار</button>
+                                            <small class="form-help-text mt-5">الامتدادات المدعومة: PNG, JPG, JPEG. يُفضل الأبعاد المربعة.</small>
+                                        </div>
+                                    </div>
+                                </div>
+
+                                <div class="form-group">
+                                    <label class="settings-toggle-card" for="settingsAllowCustodyFromDrawer">
+                                        <input type="checkbox" id="settingsAllowCustodyFromDrawer">
+                                        <div>
+                                            <span class="toggle-text-title">السماح بصرف مصروفات العهدة من الكاش المتاح بالدرج</span>
+                                            <span class="toggle-text-desc">عند تفعيل هذا الإعداد، يظهر خيار عند تسجيل أي مصروف في قسم العهدة لتحديد مصدر الصرف: إما من (رصيد العهدة المستلمة) أو مباشرة من (الكاش المتاح بالدرج) مع خصمه آلياً من الدرج والسيستم دون إحداث عجز وهمي في تسوية الوردية.</span>
+                                        </div>
+                                    </label>
+                                </div>
+
+                                <button type="submit" class="btn btn-primary btn-block mt-20">حفظ جميع الإعدادات</button>
+                            </form>
+                        </div>
+
+                        <!-- LocalStorage Management Card -->
+                        <div class="section-card mt-20 border-danger-soft">
+                            <h3 class="card-title text-danger">إدارة بيانات النظام</h3>
+                            <p class="section-subtitle">إجراءات نسخ احتياطي واستعادة البيانات أو تهيئة النظام لحذف كافة الحركات المسجلة والبدء من جديد.</p>
+                            <div class="system-actions mt-15" style="flex-wrap: wrap; gap: 10px;">
+                                <button type="button" class="btn btn-secondary btn-sm" id="btnExportBackup">تصدير نسخة احتياطية (JSON)</button>
+                                <button type="button" class="btn btn-primary btn-sm" id="btnImportBackup">استيراد نسخة احتياطية (JSON)</button>
+                                <input type="file" id="importBackupFileInput" accept=".json,application/json" style="display: none;">
+                                <button type="button" class="btn btn-danger btn-sm" id="btnResetAllData">مسح كافة البيانات وإعادة التهيئة</button>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Information & Help -->
+                    <div class="column-table">
+                        <div class="section-card h-full">
+                            <h3 class="card-title">عن برنامج الإدارة المالية للصيدليات</h3>
+                            <p class="mt-15 leading-relaxed text-muted">
+                                هذا النظام مصمم كأداة مساعدة متقدمة للصيادلة وأصحاب الصيدليات لتنظيم ومتابعة الكاش اليومي وإيداعاته البنكية، بالإضافة إلى ضبط العهد المالية للموظفين والمناديب.
+                            </p>
+                            <h4 class="font-bold mt-20 text-primary">أبرز مبادئ العمل المالي في هذا البرنامج:</h4>
+                            <ul class="help-list mt-10">
+                                <li>
+                                    <strong>الكاش المتاح بالدرج:</strong>
+                                    هو النواة الأساسية. يمثل المجموع الفعلي لكافة الكاش بعد تسويته اليومية. كل عملية تسوية ناجحة تقوم بتحديث هذا المبلغ.
+                                </li>
+                                <li>
+                                    <strong>خصم الكاش في الإيداع:</strong>
+                                    عند إيداع أي مبلغ في البنك، يتم سحب هذا المبلغ من الكاش المتوفر في الدرج تلقائياً ليعكس الرصيد المتبقي بدقة.
+                                </li>
+                                <li>
+                                    <strong>تقفيل الشهور وترحيل الأرصدة:</strong>
+                                    عند تقفيل الشهر، يتم ترحيل الفروقات المتبقية أو الكاش الفكة كـ "رصيد مرحّل" ليصبح رصيداً افتتاحياً للشهر المالي الجديد.
+                                </li>
+                                <li>
+                                    <strong>العهدة والمصروفات:</strong>
+                                    تتم إدارتها في مسار مالي منفصل بالكامل. يتم تسجيل المبالغ المسلّمة كأصل عهدة، ويتم الصرف منها مع تسجيل الضرائب، لحساب المتبقي وتسهيل تقديم الفواتير الضريبية وتصديرها بـ PDF.
+                                </li>
+                            </ul>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Overtime & Salary Tab -->
+            <div class="tab-content" id="tab-overtime">
+                <!-- Month selector for Overtime & Salaries -->
+                <div class="card-header-flex mb-20" style="background: rgba(255,255,255,0.02); border: 1.5px solid var(--border-glass); padding: 15px; border-radius: var(--radius-md); flex-wrap: wrap; gap: 15px; align-items: center;">
+                    <div style="display: flex; gap: 8px; align-items: center;">
+                        <span style="font-size: 13px; color: var(--text-secondary);">عرض وتعديل شهر الإضافي والرواتب:</span>
+                        <select id="overtimeMonthSelect" class="inline-select-control">
+                            <!-- Dynamically populated -->
+                        </select>
+                    </div>
+                </div>
+
+                <div class="two-column-layout">
+                    <!-- Employees Management & Salary Calculations -->
+                    <div class="column-input">
+                        <!-- Employee CRUD Form -->
+                        <div class="section-card">
+                            <h3 class="card-title" id="employeeFormTitle">إضافة موظف جديد</h3>
+                            <form id="employeeForm" class="mt-15">
+                                <input type="hidden" id="employeeId">
+                                <div class="form-group">
+                                    <label for="employeeName">اسم الموظف</label>
+                                    <input type="text" id="employeeName" placeholder="مثال: محمد علي" required>
+                                </div>
+                                <button type="submit" class="btn btn-primary btn-block" id="btnEmployeeSubmit">حفظ بيانات الموظف</button>
+                                <button type="button" class="btn btn-secondary btn-block mt-10" id="btnCancelEmployeeEdit" style="display: none;">إلغاء التعديل</button>
+                            </form>
+                        </div>
+
+                        <!-- Registered Employees List -->
+                        <div class="section-card mt-20">
+                            <h3 class="card-title">الموظفون المسجلون</h3>
+                            <div class="table-container scrollable-y mt-15" style="max-height: 200px;">
+                                <table class="custom-table" id="employeesTable">
+                                    <thead>
+                                        <tr>
+                                            <th>اسم الموظف</th>
+                                            <th>العمليات</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody id="employeesTableBody">
+                                        <tr>
+                                            <td colspan="2" class="text-center text-muted py-15">لا يوجد موظفون مسجلون بعد.</td>
+                                        </tr>
+                                    </tbody>
+                                </table>
+                            </div>
+                        </div>
+
+                        <!-- Expected Salary breakdown & Excel Copy -->
+                        <div class="section-card mt-20" id="salaryBreakdownCard" style="display: none;">
+                            <h3 class="card-title text-success" id="salaryBreakdownTitle">تفاصيل الراتب المتوقع للشهر المحدد</h3>
+                            <div class="form-group-row mt-15 mb-10">
+                                <div class="form-group w-50" style="margin-bottom:0;">
+                                    <label for="salaryBasicInput" data-base-text="الراتب الأساسي المدخل" style="font-size:12px; margin-bottom:4px; display:block;">الراتب الأساسي المدخل (ج.م)</label>
+                                    <input type="number" id="salaryBasicInput" class="inline-select-control" step="0.01" min="0" placeholder="0.00" style="padding: 8px 10px; width:100%;">
+                                </div>
+                                <div class="form-group w-50" style="margin-bottom:0;">
+                                    <label for="salaryAllowancesInput" data-base-text="البدلات المدخلة" style="font-size:12px; margin-bottom:4px; display:block;">البدلات المدخلة (ج.م)</label>
+                                    <input type="number" id="salaryAllowancesInput" class="inline-select-control" step="0.01" min="0" placeholder="0.00" style="padding: 8px 10px; width:100%;">
+                                </div>
+                            </div>
+                            <div class="form-group-row mb-15">
+                                <div class="form-group w-50" style="margin-bottom:0;">
+                                    <label for="salaryNormalRateInput" data-base-text="سعر ساعة الإضافي العادي" style="font-size:12px; margin-bottom:4px; display:block;">سعر ساعة الإضافي العادي (ج.م)</label>
+                                    <input type="number" id="salaryNormalRateInput" class="inline-select-control" step="0.01" min="0" placeholder="0.00" style="padding: 8px 10px; width:100%;">
+                                </div>
+                                <div class="form-group w-50" style="margin-bottom:0;">
+                                    <label for="salaryFridayRateInput" data-base-text="سعر ساعة إضافي الجمعة" style="font-size:12px; margin-bottom:4px; display:block;">سعر ساعة إضافي الجمعة (ج.م)</label>
+                                    <input type="number" id="salaryFridayRateInput" class="inline-select-control" step="0.01" min="0" placeholder="0.00" style="padding: 8px 10px; width:100%;">
+                                </div>
+                            </div>
+                            <div class="closing-summary-box" id="salarySummaryBox">
+                                <div class="summary-item">
+                                    <span>ساعات الإضافي العادي:</span>
+                                    <span id="salaryNormalHoursVal" class="font-number">0 ساعة</span>
+                                </div>
+                                <div class="summary-item">
+                                    <span>أجر الإضافي العادي:</span>
+                                    <span class="font-number"><span id="salaryNormalPayVal">0.00</span> <span class="currency">ج.م</span></span>
+                                </div>
+                                <div class="summary-item">
+                                    <span>ساعات إضافي الجمعة:</span>
+                                    <span id="salaryFridayHoursVal" class="font-number">0 ساعة</span>
+                                </div>
+                                <div class="summary-item">
+                                    <span>أجر إضافي الجمعة:</span>
+                                    <span class="font-number"><span id="salaryFridayPayVal">0.00</span> <span class="currency">ج.م</span></span>
+                                </div>
+                                <div class="summary-item">
+                                    <span>ساعات إضافي الأعياد:</span>
+                                    <span id="salaryHolidayHoursVal" class="font-number">0 ساعة</span>
+                                </div>
+                                <div class="summary-item">
+                                    <span>أجر إضافي الأعياد:</span>
+                                    <span class="font-number"><span id="salaryHolidayPayVal">0.00</span> <span class="currency">ج.م</span></span>
+                                </div>
+                                <div class="summary-item text-danger" id="salaryAbsenceDeductionRow">
+                                    <span>خصم أيام الغياب (<span id="salaryAbsenceDaysVal">0</span> يوم):</span>
+                                    <span class="font-number"><span id="salaryAbsenceDeductionVal">0.00</span> <span class="currency">ج.م</span></span>
+                                </div>
+                                <div class="summary-item highlight-box">
+                                    <span>إجمالي الراتب المتوقع:</span>
+                                    <span class="font-number font-bold text-success"><span id="salaryTotalExpectedVal">0.00</span> <span class="currency">ج.م</span></span>
+                                </div>
+                            </div>
+
+                            <!-- Excel Short Text Output Box -->
+                            <div class="mt-20">
+                                <label style="font-weight: bold; font-size: 13px; display: block; margin-bottom: 8px;">نص الإكسيل المختصر (Overtime Excel Text)</label>
+                                <div style="display: flex; gap: 10px;">
+                                    <input type="text" id="excelOvertimeString" class="inline-select-control" readonly style="flex-grow: 1; padding: 10px; font-family: var(--font-ar); font-size: 13px;" placeholder="سيظهر النص هنا...">
+                                    <button type="button" id="btnCopyExcelText" class="btn btn-success" style="padding: 0 15px; margin: 0; white-space: nowrap;">نسخ النص</button>
+                                </div>
+                                <small class="form-help-text mt-5">يصلح هذا النص للنسخ واللصق مباشرة في خانة الإكسيل المخصصة للإضافي.</small>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Overtime Calendar Grid -->
+                    <div class="column-table">
+                        <div class="section-card h-full" id="overtimeCalendarCard" style="display: none;">
+                            <div class="card-header-flex">
+                                <h3 class="card-title">جدول ساعات العمل الإضافي لـ (<span id="activeEmployeeNameHeader" class="text-primary"></span>)</h3>
+                                <div style="display: flex; gap: 10px; align-items: center;">
+                                    <span style="font-size: 13px; color: var(--text-secondary);">عدد موحد للشهر:</span>
+                                    <input type="number" id="bulkOvertimeHours" class="inline-select-control" min="0" max="24" step="0.5" placeholder="ساعات" style="width: 75px; padding: 5px 8px; text-align: center;">
+                                    <button type="button" id="btnApplyBulkOvertime" class="btn btn-secondary btn-sm" style="margin:0;">تطبيق</button>
+                                </div>
+                            </div>
+                            
+                            <p class="section-subtitle mt-5">الرجاء تحديد ساعات العمل الإضافية لكل يوم في الشهر النشط. يتم تحديث الراتب التقديري وتفاصيل الإكسيل تلقائياً عند تغيير أي قيمة.</p>
+
+                            <div class="overtime-grid-container scrollable-y mt-15" style="max-height: 960px; overflow-y: auto;">
+                                <div class="overtime-calendar-grid" id="overtimeCalendarGrid">
+                                    <!-- Dynamic elements from JS -->
+                                </div>
+                            </div>
+                        </div>
+                        <div class="section-card h-full flex-center text-center text-muted" id="overtimeNoEmployeePlaceholder" style="display: flex; min-height: 400px; justify-content: center; align-items: center; border: 2.5px dashed var(--border-glass); border-radius: var(--radius-md);">
+                            <div>
+                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" style="width: 48px; height: 48px; margin-bottom: 15px; color: var(--text-secondary); opacity: 0.5;">
+                                    <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2" />
+                                    <circle cx="9" cy="7" r="4" />
+                                </svg>
+                                <p style="font-size: 15px; font-weight: 500;">الرجاء اختيار موظف من القائمة اليمنى لعرض وتعديل ساعات الإضافي والراتب الخاص به.</p>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Reports Tab -->
+            <div class="tab-content" id="tab-reports">
+                <!-- Month selector for Reports -->
+                <div class="card-header-flex mb-20" style="background: rgba(255,255,255,0.02); border: 1.5px solid var(--border-glass); padding: 15px; border-radius: var(--radius-md); gap: 15px; align-items: center;">
+                    <div style="display: flex; gap: 5px; align-items: center;">
+                        <span style="font-size: 13px; color: var(--text-secondary);">عرض تقرير شهر:</span>
+                        <select id="reportsMonthSelect" class="inline-select-control">
+                            <!-- Dynamically populated -->
+                        </select>
+                    </div>
+                </div>
+
+                <!-- Monthly Financial Summary Cards -->
+                <div class="metrics-grid mb-20" id="reportsMetricsGrid">
+                    <!-- Cards will be populated by JS -->
+                </div>
+
+                <div class="two-column-layout">
+                    <!-- Detailed table representing monthly summary -->
+                    <div class="column-input" style="flex: 2;">
+                        <div class="section-card">
+                            <div class="card-header-flex">
+                                <h3 class="card-title" id="reportsTableTitle">الملخص والتقرير المالي الشامل للشهر</h3>
+                                <button id="btnPrintReportPDF" class="btn btn-danger btn-sm" style="display: inline-flex; align-items: center; gap: 5px;">
+                                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="width: 14px; height: 14px;">
+                                        <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
+                                        <polyline points="14 2 14 8 20 8"/>
+                                    </svg>
+                                    <span>طباعة التقرير المالي PDF</span>
+                                </button>
+                            </div>
+                            
+                            <div class="table-container mt-15">
+                                <table class="custom-table">
+                                    <thead>
+                                        <tr>
+                                            <th>البند المالي</th>
+                                            <th>القيمة الحالية</th>
+                                            <th>ملاحظات وتفاصيل إضافية</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody id="reportsTableBody">
+                                        <!-- Dynamic rows populated by JS -->
+                                    </tbody>
+                                </table>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Right explanation panel / Help -->
+                    <div class="column-table" style="flex: 1;">
+                        <div class="section-card h-full">
+                            <h3 class="card-title text-primary">عن التقارير المالية</h3>
+                            <p class="mt-15 leading-relaxed text-muted" style="font-size: 13px;">
+                                يقوم هذا التقرير بتحليل وتجميع العمليات الحسابية والمالية المسجلة في الشهر المالي المحدد بالكامل.
+                            </p>
+                            <h4 class="font-bold mt-20 text-success" style="font-size: 14px;">مكونات التقرير:</h4>
+                            <ul class="help-list mt-10" style="font-size: 12.5px;">
+                                <li>
+                                    <strong>الكاش بالدرج:</strong> يوضح السيولة النقدية المتوفرة بالصيدلية بالكامل.
+                                </li>
+                                <li>
+                                    <strong>الكاش بالسيستم:</strong> يوضح مبيعات السيستم التراكمية خلال هذا الشهر.
+                                </li>
+                                <li>
+                                    <strong>فروقات الكاش:</strong> صافي قيمة العجز أو الزيادة التراكمية في تسويات اليومية.
+                                </li>
+                                <li>
+                                    <strong>الإيداعات البنكية:</strong> إجمالي المبالغ التي تم ترحيلها وإيداعها في الحسابات البنكية.
+                                </li>
+                                <li>
+                                    <strong>مصروفات العهدة:</strong> إجمالي النثريات والمصروفات الصادرة من عهدة الصيدلية شاملة الضرائب.
+                                </li>
+
+                            </ul>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- User Guide & Financial Policies Tab -->
+            <div class="tab-content" id="tab-guide">
+                <!-- Hero Banner -->
+                <div class="guide-hero-card">
+                    <div>
+                        <h2 class="guide-hero-title">📖 معلومات تشغيل البرنامج والقوانين المالية المعتمدة</h2>
+                        <p class="guide-hero-subtitle">
+                            المرجع الرسمي لمديري الصيدلية والصيادلة المناوبين والكاشير لشرح خطوات العمل اليومية، آلية مشاركة نفس قاعدة البيانات عبر جميع المتصفحات والأجهزة، والمعادلات والقوانين المالية المنظمة للدرج والبنك والعهدة.
+                        </p>
+                    </div>
+                    <div style="display: flex; gap: 10px; flex-wrap: wrap;">
+                        <button type="button" class="btn btn-primary btn-sm" onclick="window.print()">
+                            🖨️ طباعة الدليل واللائحة
+                        </button>
+                    </div>
+                </div>
+
+                <!-- Shared Server & Cross-Browser Sync Card -->
+                <div class="section-card mb-20" id="serverDownloadCenter">
+                    <h3 class="card-title text-success">🔄 أولاً: تحميل وتشغيل سيرفر المزامنة (لمشاركة نفس البيانات بين جميع المتصفحات)</h3>
+                    <p class="mt-10 leading-relaxed text-muted" style="font-size: 13.5px;">
+                        الموقع مستضاف أونلاين، وبشكل افتراضي كل متصفح يحفظ بياناته منفصلة. لكي تظهر <strong>نفس البيانات المحفوظة</strong> عند فتح الموقع من Chrome أو Edge أو Firefox على نفس الجهاز، قم بتحميل وتشغيل <strong>سيرفر المزامنة المحلي</strong> مرة واحدة على جهاز الصيدلية. لا يحتاج أي تثبيت أو إنترنت إضافي.
+                    </p>
+
+                    <!-- Live status + test -->
+                    <div style="display: flex; gap: 12px; align-items: center; flex-wrap: wrap; margin: 15px 0;">
+                        <span id="guideServerStatus" class="status-badge status-gray">لم يتم الفحص بعد</span>
+                        <button type="button" class="btn btn-secondary btn-sm" onclick="testLocalSyncServer()">🔍 فحص الاتصال بالسيرفر الآن</button>
+                    </div>
+
+                    <!-- Download buttons -->
+                    <div class="guide-section-grid" style="margin-bottom: 10px;">
+                        <div class="guide-module-card">
+                            <div class="guide-step-header">
+                                <span class="guide-step-num">⬇</span>
+                                <span class="guide-module-title">سيرفر المزامنة (ويندوز) — الأساسي</span>
+                            </div>
+                            <p class="text-muted" style="font-size: 12.5px; margin: 0;">ملف واحد يعمل مباشرة على أي ويندوز 10/11 بدون تثبيت أي برامج.</p>
+                            <a class="btn btn-primary btn-block" href="downloads/Pharmacy_Local_Server.bat" download="Pharmacy_Local_Server.bat">تحميل Pharmacy_Local_Server.bat</a>
+                        </div>
+                        <div class="guide-module-card">
+                            <div class="guide-step-header">
+                                <span class="guide-step-num">⚙</span>
+                                <span class="guide-module-title">التشغيل التلقائي مع الويندوز (اختياري)</span>
+                            </div>
+                            <p class="text-muted" style="font-size: 12.5px; margin: 0;">يجعل السيرفر يعمل في الخلفية تلقائياً مع كل تشغيل للجهاز وبدون نافذة. شغّله مرة أخرى للإلغاء.</p>
+                            <a class="btn btn-secondary btn-block" href="downloads/Pharmacy_AutoStart_Setup.bat" download="Pharmacy_AutoStart_Setup.bat">تحميل Pharmacy_AutoStart_Setup.bat</a>
+                        </div>
+                        <div class="guide-module-card">
+                            <div class="guide-step-header">
+                                <span class="guide-step-num">📄</span>
+                                <span class="guide-module-title">ملف الشرح + نسخة Node.js</span>
+                            </div>
+                            <p class="text-muted" style="font-size: 12.5px; margin: 0;">ملف شرح عربي لطريقة التشغيل، ونسخة بديلة للسيرفر لمن لديه Node.js مثبت.</p>
+                            <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+                                <a class="btn btn-secondary btn-sm" href="downloads/README_Run_Guide.txt" download="اقرأني_طريقة_التشغيل.txt">ملف الشرح</a>
+                                <a class="btn btn-secondary btn-sm" href="downloads/Pharmacy_Node_Server.js" download="Pharmacy_Node_Server.js">نسخة Node.js</a>
+                            </div>
+                        </div>
+                    </div>
+
+                    <h4 class="font-bold mt-15 text-primary" style="font-size: 14px;">خطوات التشغيل:</h4>
+                    <ul class="guide-module-list mt-10">
+                        <li><strong>1.</strong> أنشئ مجلداً ثابتاً على جهاز الصيدلية (مثل <code>D:\PharmacyServer</code>) وضع بداخله ملف <code>Pharmacy_Local_Server.bat</code> بعد تحميله.</li>
+                        <li><strong>2.</strong> اضغط على الملف مرتين. إذا ظهر تحذير <strong>Windows SmartScreen</strong> اضغط <strong>More info</strong> ثم <strong>Run anyway</strong>. ستظهر نافذة مكتوب فيها <code>ACTIVE</code> — اتركها مفتوحة (يمكن تصغيرها).</li>
+                        <li><strong>3.</strong> افتح موقع الصيدلية من أي متصفح على نفس الجهاز، وسيتحول المؤشر بأعلى الصفحة إلى اللون الأخضر <strong>(متصل بالسيرفر المشترك)</strong>.</li>
+                        <li><strong>4. (اختياري)</strong> ضع ملف <code>Pharmacy_AutoStart_Setup.bat</code> في نفس المجلد وشغّله مرة واحدة ليعمل السيرفر تلقائياً مع كل تشغيل للويندوز.</li>
+                        <li><strong>مكان البيانات:</strong> تُحفظ كل البيانات في <code>PharmacyData\pharmacy_db.json</code> داخل نفس المجلد مع نسخة احتياطية تلقائية <code>pharmacy_db.backup.json</code>. انسخ هذا المجلد دورياً على فلاشة أو Google Drive.</li>
+                        <li><strong>عند إغلاق السيرفر:</strong> يعمل الموقع بشكل طبيعي ويحفظ داخل المتصفح فقط (المؤشر أصفر)، وعند تشغيل السيرفر مرة أخرى تتم المزامنة تلقائياً.</li>
+                        <li><strong>المتصفحات المدعومة:</strong> Chrome و Edge و Firefox و Brave. (متصفح Safari قد يمنع الاتصال بالسيرفر المحلي). المنفذ المستخدم هو <code>8080</code>.</li>
+                    </ul>
+                </div>
+
+                <!-- Step-by-Step How to Use All Modules -->
+                <h3 class="card-title mb-15" style="font-size: 17px;">🛠️ ثانياً: كيفية استخدام أقسام البرنامج خطوة بخطوة</h3>
+                <div class="guide-section-grid">
+                    <!-- Module 1 -->
+                    <div class="guide-module-card">
+                        <div class="guide-step-header">
+                            <span class="guide-step-num">1</span>
+                            <span class="guide-module-title">لوحة التحكم الرئيسية</span>
+                        </div>
+                        <ul class="guide-module-list">
+                            <li>تعرض ملخصاً فورياً للشهر المالي النشط: <strong>الكاش المتاح بالدرج</strong>، <strong>إجمالي الكاش على السيستم</strong>، <strong>إجمالي الإيداعات البنكية</strong>، <strong>صافي فروقات الكاش</strong>، و<strong>العهدة المتبقية</strong>.</li>
+                            <li>تضم أزرار الإجراءات السريعة للانتقال المباشر لتسجيل تسوية يومية أو إيداع بنكي أو مصروف عهدة، بالإضافة إلى رسم توزيع فئات المصروفات وسجل أحدث الحركات.</li>
+                        </ul>
+                    </div>
+
+                    <!-- Module 2 -->
+                    <div class="guide-module-card">
+                        <div class="guide-step-header">
+                            <span class="guide-step-num">2</span>
+                            <span class="guide-module-title">تسوية الكاش اليومية والورديات</span>
+                        </div>
+                        <ul class="guide-module-list">
+                            <li>حدد <strong>تاريخ ووقت التسوية</strong>، ثم أدخل <strong>مبيعات الكاش المسجلة على السيستم</strong> لهذه الوردية فقط.</li>
+                            <li>أدخل <strong>إجمالي النقدية الموجودة بالدرج بالكامل</strong> وقت الجرد (أو اضغط <strong>🧮 عدّ الفلوس</strong> لإدخال عدد الورقات من فئة 500 حتى 0.25 وسيحسب النظام الإجمالي آلياً).</li>
+                            <li>يدعم النظام <strong>تعدد الورديات في اليوم الواحد</strong> ويراعي تلقائياً أي إيداع بنكي أو مصروف عهدة من الدرج تم خلال الوردية.</li>
+                        </ul>
+                        <div class="guide-formula-box">
+                            <strong>المعادلة المحاسبية للوردية:</strong><br>
+                            • الكاش المتوقع بالدرج = رصيد الوردية السابقة + مبيعات السيستم − إيداعات الوردية − مصروفات الدرج<br>
+                            • صافي كاش الوردية الفعلي = النقدية المعدودة بالدرج − رصيد الوردية السابقة + إيداعات الوردية + مصروفات الدرج<br>
+                            • فارق الوردية = صافي كاش الوردية الفعلي − مبيعات السيستم
+                        </div>
+                    </div>
+
+                    <!-- Module 3 -->
+                    <div class="guide-module-card">
+                        <div class="guide-step-header">
+                            <span class="guide-step-num">3</span>
+                            <span class="guide-module-title">الإيداعات البنكية وتقفيل الشهور</span>
+                        </div>
+                        <ul class="guide-module-list">
+                            <li>عند إيداع مبلغ في البنك، يُخصم المبلغ فوراً من <strong>الكاش المتاح بالدرج</strong> ومن <strong>رصيد السيستم المتبقي</strong> مع الحفاظ على صافي فروقات العجز أو الزيادة دون مساس.</li>
+                            <li>الإيداعات اليومية مقيدة افتراضياً بمضاعفات الرقم <strong>50</strong>، ويمكن تفعيل خيار <strong>السماح بغير مضاعفات 50</strong> لإيداعات تصفية وتقفيل الشهر.</li>
+                            <li>في بطاقة <strong>تقفيل الشهر</strong> (للمدير): اختر الشهر وحدد <strong>تاريخ التقفيل</strong> ليتم احتساب أرصدة الدرج والسيستم الفعلية حتى ذلك التاريخ وترحيلها كرصيد افتتاحي للشهر الجديد، بينما ترحّل أي حركات بعد تاريخ التقفيل للشهر التالي تلقائياً.</li>
+                        </ul>
+                    </div>
+
+                    <!-- Module 4 -->
+                    <div class="guide-module-card">
+                        <div class="guide-step-header">
+                            <span class="guide-step-num">4</span>
+                            <span class="guide-module-title">إدارة العهدة والصرف من الدرج</span>
+                        </div>
+                        <ul class="guide-module-list">
+                            <li>سجّل الدفعات النقدية المستلمة في <strong>استلام دفعة عهدة جديدة</strong> لتكوين رصيد العهدة المستقلة.</li>
+                            <li>عند تسجيل مصروف جديد، يمكنك كتابة <strong>المبلغ الصافي</strong> أو <strong>الإجمالي شامل الضريبة</strong> وسيحسب النظام الآخر تلقائياً حسب نوع الضريبة (نسبة مئوية / قيمة ثابتة / بدون ضريبة).</li>
+                            <li>إذا فعّل المدير إعداد <strong>السماح بصرف مصروفات العهدة من الكاش المتاح بالدرج</strong>، سيظهر خيار تحديد مصدر الصرف:
+                                <strong>(من رصيد العهدة)</strong> أو <strong>(من الكاش المتاح بالدرج مباشرة)</strong> بحيث يُخصم من الدرج والسيستم دون التأثير على رصيد صندوق العهدة المستقل ودون إحداث عجز في الوردية.
+                            </li>
+                        </ul>
+                    </div>
+
+                    <!-- Module 5 -->
+                    <div class="guide-module-card">
+                        <div class="guide-step-header">
+                            <span class="guide-step-num">5</span>
+                            <span class="guide-module-title">العمل الإضافي والرواتب</span>
+                        </div>
+                        <ul class="guide-module-list">
+                            <li>قسم مخصص لمدير النظام لإضافة الموظفين وتسجيل ساعات العمل الإضافي اليومية وحالة كل يوم (عمل، إجازة، غياب، مرضي) مع تمييز أيام الجمعة بسعر ساعة مستقل.</li>
+                            <li>يحفظ البرنامج تلقائياً لكل موظف <strong>الراتب الأساسي والبدلات وسعر الساعة العادية وساعة الجمعة</strong>، ويوفر نسخ سطر ساعات الإضافي جاهزاً للصق المباشر في <strong>Excel</strong>.</li>
+                        </ul>
+                    </div>
+
+                    <!-- Module 6 -->
+                    <div class="guide-module-card">
+                        <div class="guide-step-header">
+                            <span class="guide-step-num">6</span>
+                            <span class="guide-module-title">التقارير المالية وكشوفات الـ PDF</span>
+                        </div>
+                        <ul class="guide-module-list">
+                            <li>يمكنك تصدير 3 تقارير رسمية جاهزة للطباعة والتوقيع بصيغة <strong>PDF</strong> باللونين الأبيض والأسود الواضحين: <strong>كشف تسويات الكاش اليومية</strong>، <strong>كشف العهدة والفواتير الضريبية التفصيلي</strong>، و<strong>التقرير المالي الشهري الشامل</strong>.</li>
+                            <li>يعرض التقرير الشهري معادلة الميزانية الكاملة: الرصيد الافتتاحي المرحّل، المبيعات، الكاش المحصل، الفروقات، الإيداعات، مصروفات الدرج، والرصيد الختامي.</li>
+                        </ul>
+                    </div>
+                </div>
+
+                <!-- Official Financial & Operational Rules Section -->
+                <div class="section-card">
+                    <h3 class="card-title text-danger" style="font-size: 17px;">⚖️ ثالثاً: القوانين واللوائح المالية والإدارية الخاصة بالبرنامج</h3>
+                    <p class="section-subtitle">ضوابط إلزامية لضمان دقة الحسابات وحوكمة الصلاحيات وسلامة المراجعة المالية والضريبية في الصيدلية:</p>
+
+                    <div class="guide-rules-grid">
+                        <div class="guide-rule-card">
+                            <h4>1. قانون الحسابات الشخصية والمسؤولية الفردية</h4>
+                            <p>يدخل كل صيدلي أو كاشير بحسابه الشخصي فقط، ويُمنع مشاركة كلمات المرور. تُسجّل كل عملية إضافة أو تعديل أو حذف باسم المستخدم وتوقيتها الدقيق في <strong>سجل العمليات والرقابة</strong> لدى الإدارة.</p>
+                        </div>
+
+                        <div class="guide-rule-card rule-info">
+                            <h4>2. قانون حدود الصلاحيات (المدير مقابل الكاشير)</h4>
+                            <p>يقتصر حساب <strong>الكاشير/الصيدلي</strong> على تسجيل العمليات اليومية وتعديل سجلاته الشخصية فقط خلال الشهر المفتوح، ولا يحق له تعديل أو حذف عمليات مستخدم آخر أو الدخول لأقسام الإعدادات والمستخدمين والرواتب. ينفرد الحساب الرئيسي (<code>admin</code>) بصلاحية <strong>إلغاء تقفيل الشهور</strong> ومراجعة سجل الرقابة.</p>
+                        </div>
+
+                        <div class="guide-rule-card rule-warning">
+                            <h4>3. قانون جرد وتسوية الوردية الفوري</h4>
+                            <p>يلتزم مسؤول الوردية بعدّ النقدية الفعلية الكاملة بالدرج فور انتهاء ورديته وإدخالها في قسم تسوية الكاش بالتاريخ والوقت الفعليين، مع إلزامية كتابة سبب واضح في حقل الملاحظات عند ظهور أي عجز أو زيادة.</p>
+                        </div>
+
+                        <div class="guide-rule-card">
+                            <h4>4. قانون الإيداعات البنكية ومضاعفات الفئات</h4>
+                            <p>تُنفّذ الإيداعات البنكية الدورية بمضاعفات فئة <strong>50</strong> وتُقيّد برقم الإيصال أو المرجع البنكي واسم البنك فور الإيداع، ولا يُفعّل خيار غير مضاعفات الـ 50 إلا في إيداع تصفية وتقفيل الشهر أو بتوجيه الإدارة.</p>
+                        </div>
+
+                        <div class="guide-rule-card rule-warning">
+                            <h4>5. قانون الصرف النثري من الدرج</h4>
+                            <p>يُحظر سحب أي مبلغ نقدي من درج المبيعات لأغراض المصروفات النثرية إلا إذا كان إعداد <strong>السماح بمصروفات العهدة من المتاح بالدرج</strong> مفعّلاً من الإدارة، مع تسجيل الفاتورة فوراً وتحديد مصدر الصرف <strong>(من الكاش المتاح بالدرج)</strong> لضبط رصيد الوردية.</p>
+                        </div>
+
+                        <div class="guide-rule-card rule-info">
+                            <h4>6. قانون الفواتير والمستندات الضريبية للعهدة</h4>
+                            <p>كل مصروف يُسجل في قسم العهدة يجب أن يستند إلى فاتورة أصلية أو إيصال معتمد يُدوّن فيه اسم المورد/جهة الصرف وتفاصيل ورقم الفاتورة وقيمة الضريبة بدقة لمطابقته مع كشف الـ PDF الشهري.</p>
+                        </div>
+
+                        <div class="guide-rule-card rule-danger">
+                            <h4>7. قانون تجميد وحصانة الشهور المقفلة</h4>
+                            <p>بمجرد إغلاق الشهر المالي (في الكاش أو العهدة) وترحيل رصيده، تُقفل جميع سجلاته آلياً ضد الإضافة أو التعديل أو الحذف حفاظاً على ثبات الأرصدة المرحّلة للشهور اللاحقة، ولا يُعاد فتحه إلا بمراجعة واعتماد المدير العام (<code>admin</code>).</p>
+                        </div>
+
+                        <div class="guide-rule-card rule-danger">
+                            <h4>8. قانون المزامنة والنسخ الاحتياطي الدوري</h4>
+                            <p>يُشغّل سيرفر المزامنة المحلي (<code>Pharmacy_Local_Server.bat</code>) على جهاز الصيدلية لضمان توحيد البيانات عبر جميع المتصفحات، مع التزام الإدارة بتصدير <strong>نسخة احتياطية (JSON)</strong> من قسم الإعدادات أسبوعياً وعند تقفيل كل شهر مالي وحفظها خارج الجهاز.</p>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </main>
+    </div>
+
+    <!-- Beautiful Hidden Arabic Invoice Template for PDF rendering with html2pdf -->
+    <div id="pdfReportTemplate" style="display: none;">
+        <div class="pdf-wrapper" dir="rtl" style="font-family: 'Tajawal', 'Cairo', 'Arial', sans-serif !important; padding: 30px; color: #000000 !important; background: #ffffff !important; direction: rtl !important; text-align: right !important;">
+            <!-- Header (Strict Black and White) -->
+            <div class="pdf-header" style="display: flex; justify-content: space-between; align-items: center; border-bottom: 3px solid #000000 !important; padding-bottom: 15px; margin-bottom: 20px;">
+                <div class="pdf-brand">
+                    <div id="pdfLogoContainer" style="width: 70px; height: 70px; border: 2px solid #000000 !important; overflow: hidden; display: flex; align-items: center; justify-content: center; background: #ffffff !important;">
+                        <!-- JS will put the pharmacy logo here -->
+                    </div>
+                    <div>
+                        <h1 id="pdfPharmacyName" style="font-size: 22px; font-weight: 800; margin: 0; color: #000000 !important;">صيدلية الوفاء</h1>
+                        <p style="font-size: 13px; color: #000000 !important; margin: 5px 0 0 0; font-weight: 500;">كشف الحساب المالي الرسمي وتسوية العهدة والمصروفات</p>
+                    </div>
+                </div>
+                <div class="pdf-meta" style="text-align: left; direction: ltr !important;">
+                    <p style="font-size: 12px; margin: 0; color: #000000 !important;"><span id="pdfPrintDate" style="font-family: 'Outfit', sans-serif; font-weight: bold;">--/--/----</span></p>
+                </div>
+            </div>
+
+            <!-- Title -->
+            <div style="text-align: center; margin: 20px 0;">
+                <h2 id="pdfReportTitle" style="font-size: 18px; font-weight: 800; color: #000000 !important; margin: 0; display: inline-block; border-bottom: 2px solid #000000 !important; padding-bottom: 5px;">تفاصيل عهدة شهر</h2>
+            </div>
+
+            <!-- Custody Financial Summary (Stark Audit Cards) -->
+            <div style="display: flex; justify-content: space-between; gap: 15px; margin-bottom: 25px;">
+                <div style="flex: 1; padding: 12px; border: 2px solid #000000 !important; background: #ffffff !important; text-align: center;">
+                    <span style="font-size: 12px; color: #000000 !important; display: block; margin-bottom: 5px; font-weight: bold;">إجمالي العهدة المسلّمة</span>
+                    <strong id="pdfTotalReceived" style="font-size: 16px; color: #000000 !important; font-family: 'Outfit', sans-serif;">0.00</strong>
+                </div>
+                <div style="flex: 1; padding: 12px; border: 2px solid #000000 !important; background: #ffffff !important; text-align: center;">
+                    <span style="font-size: 12px; color: #000000 !important; display: block; margin-bottom: 5px; font-weight: bold;">إجمالي المصروفات</span>
+                    <strong id="pdfTotalSpent" style="font-size: 16px; color: #000000 !important; font-family: 'Outfit', sans-serif;">0.00</strong>
+                </div>
+                <div style="flex: 1; padding: 12px; border: 2px solid #000000 !important; background: #ffffff !important; text-align: center;">
+                    <span style="font-size: 12px; color: #000000 !important; display: block; margin-bottom: 5px; font-weight: bold;">إجمالي الضريبة المدفوعة</span>
+                    <strong id="pdfTotalTax" style="font-size: 16px; color: #000000 !important; font-family: 'Outfit', sans-serif;">0.00</strong>
+                </div>
+                <div style="flex: 1; padding: 12px; border: 2px solid #000000 !important; background: #ffffff !important; text-align: center;">
+                    <span style="font-size: 12px; color: #000000 !important; display: block; margin-bottom: 5px; font-weight: bold;">العهدة المتبقية</span>
+                    <strong id="pdfRemaining" style="font-size: 16px; color: #000000 !important; font-family: 'Outfit', sans-serif;">0.00</strong>
+                </div>
+            </div>
+
+            <!-- Summary Expenses Table -->
+            <h3 style="font-size: 14px; font-weight: 700; color: #000000 !important; border-right: 4px solid #000000 !important; padding-right: 8px; margin-bottom: 12px; direction: rtl !important; text-align: right !important;">ملخص المصروفات حسب النوع</h3>
+            <table style="width: 100%; border-collapse: collapse; margin-bottom: 35px; font-size: 11px; border: 2px solid #000000 !important; direction: rtl !important; text-align: right !important;">
+                <thead>
+                    <tr style="background: #000000 !important; color: #ffffff !important; border-bottom: 2px solid #000000 !important;">
+                        <th style="padding: 10px; font-weight: 800; color: #ffffff !important; border: 1px solid #000000 !important;">نوع المصروف</th>
+                        <th style="padding: 10px; font-weight: 800; color: #ffffff !important; border: 1px solid #000000 !important; text-align: left;">إجمالي صافي المصروف</th>
+                        <th style="padding: 10px; font-weight: 800; color: #ffffff !important; border: 1px solid #000000 !important; text-align: left;">الإجمالي</th>
+                        <th style="padding: 10px; font-weight: 800; color: #ffffff !important; border: 1px solid #000000 !important; text-align: left;">إجمالي الضريبة</th>
+                    </tr>
+                </thead>
+                <tbody id="pdfSummaryBody" style="background: #ffffff !important;">
+                    <!-- Generated Dynamically by JS -->
+                </tbody>
+            </table>
+
+            <!-- Detailed Expenses Invoices Table -->
+            <h3 style="font-size: 14px; font-weight: 700; color: #000000 !important; border-right: 4px solid #000000 !important; padding-right: 8px; margin-bottom: 12px; direction: rtl !important; text-align: right !important;">كشف الفواتير والمصروفات التفصيلي للشهر</h3>
+            <table style="width: 100%; border-collapse: collapse; margin-bottom: 35px; font-size: 10.5px; border: 2px solid #000000 !important; direction: rtl !important; text-align: right !important;">
+                <thead>
+                    <tr style="background: #000000 !important; color: #ffffff !important; border-bottom: 2px solid #000000 !important;">
+                        <th style="padding: 8px; font-weight: 800; color: #ffffff !important; border: 1px solid #000000 !important;">م</th>
+                        <th style="padding: 8px; font-weight: 800; color: #ffffff !important; border: 1px solid #000000 !important;">التاريخ</th>
+                        <th style="padding: 8px; font-weight: 800; color: #ffffff !important; border: 1px solid #000000 !important;">جهة الصرف</th>
+                        <th style="padding: 8px; font-weight: 800; color: #ffffff !important; border: 1px solid #000000 !important;">التصنيف</th>
+                        <th style="padding: 8px; font-weight: 800; color: #ffffff !important; border: 1px solid #000000 !important;">الوصف / الفاتورة</th>
+                        <th style="padding: 8px; font-weight: 800; color: #ffffff !important; border: 1px solid #000000 !important; text-align: left;">الصافي</th>
+                        <th style="padding: 8px; font-weight: 800; color: #ffffff !important; border: 1px solid #000000 !important; text-align: left;">الضريبة</th>
+                        <th style="padding: 8px; font-weight: 800; color: #ffffff !important; border: 1px solid #000000 !important; text-align: left;">الإجمالي</th>
+                    </tr>
+                </thead>
+                <tbody id="pdfExpensesDetailBody" style="background: #ffffff !important;">
+                    <!-- Generated Dynamically by JS -->
+                </tbody>
+            </table>
+
+            <!-- Signatures Section -->
+            <div style="display: flex; justify-content: space-between; margin-top: 40px; padding-top: 20px; border-top: 2px dashed #000000 !important;">
+                <div style="text-align: center; width: 220px;">
+                    <p style="font-size: 13px; margin: 0 0 40px 0; color: #000000 !important; font-weight: bold;">توقيع مستلم العهدة</p>
+                    <div style="border-bottom: 1.5px solid #000000 !important; width: 100%; height: 10px;"></div>
+                </div>
+                <div style="text-align: center; width: 220px;">
+                    <p style="font-size: 13px; margin: 0 0 40px 0; color: #000000 !important; font-weight: bold;">توقيع المدير المسؤول / الصيدلي المالك</p>
+                    <div style="border-bottom: 1.5px solid #000000 !important; width: 100%; height: 10px;"></div>
+                </div>
+            </div>
+
+            <!-- Footer -->
+            <div style="margin-top: 50px; text-align: center; border-top: 2px solid #000000 !important; padding-top: 15px; font-size: 11px; color: #000000 !important; font-weight: bold;">
+                <p style="margin: 0;">تم إنشاء هذا الكشف المالي الرسمي إلكترونياً ويُعتبر معتمداً للدفاتر الحسابية والضريبية.</p>
+            </div>
+        </div>
+    </div>
+
+    <!-- Reconciliations PDF Template -->
+    <div id="pdfReconTemplate" style="display: none;">
+        <div class="pdf-wrapper" dir="rtl" style="font-family: 'Tajawal', 'Cairo', 'Arial', sans-serif !important; padding: 30px; color: #000000 !important; background: #ffffff !important; direction: rtl !important; text-align: right !important;">
+            <div class="pdf-header" style="display: flex; justify-content: space-between; align-items: center; border-bottom: 3px solid #000000 !important; padding-bottom: 15px; margin-bottom: 20px;">
+                <div class="pdf-brand">
+                    <div id="pdfReconLogoContainer" style="width: 70px; height: 70px; border: 2px solid #000000 !important; overflow: hidden; display: flex; align-items: center; justify-content: center; background: #ffffff !important;"></div>
+                    <div>
+                        <h1 id="pdfReconPharmacyName" style="font-size: 22px; font-weight: 800; margin: 0; color: #000000 !important;">صيدلية الوفاء</h1>
+                        <p style="font-size: 13px; color: #000000 !important; margin: 5px 0 0 0; font-weight: 500;">كشف ومطابقة تسويات الكاش اليومية</p>
+                    </div>
+                </div>
+                <div class="pdf-meta" style="text-align: left; direction: ltr !important;">
+                    <p style="font-size: 12px; margin: 0; color: #000000 !important;"><span id="pdfReconPrintDate" style="font-family: 'Outfit', sans-serif; font-weight: bold;">--/--/----</span></p>
+                </div>
+            </div>
+            
+            <div style="text-align: center; margin: 20px 0;">
+                <h2 id="pdfReconTitle" style="font-size: 18px; font-weight: 800; color: #000000 !important; margin: 0; display: inline-block; border-bottom: 2px solid #000000 !important; padding-bottom: 5px;">سجل تسوية كاش شهر</h2>
+            </div>
+
+            <!-- Financial summary counters for reconciliations PDF -->
+            <div style="display: flex; justify-content: space-between; gap: 15px; margin-bottom: 25px;">
+                <div style="flex: 1; padding: 12px; border: 2px solid #000000 !important; background: #ffffff !important; text-align: center;">
+                    <span style="font-size: 12px; color: #000000 !important; display: block; margin-bottom: 5px; font-weight: bold;">إجمالي المبيعات (السيستم)</span>
+                    <strong id="pdfReconTotalSystem" style="font-size: 16px; color: #000000 !important; font-family: 'Outfit', sans-serif;">0.00</strong>
+                </div>
+                <div style="flex: 1; padding: 12px; border: 2px solid #000000 !important; background: #ffffff !important; text-align: center;">
+                    <span style="font-size: 12px; color: #000000 !important; display: block; margin-bottom: 5px; font-weight: bold;">إجمالي الكاش الفعلي (الدرج)</span>
+                    <strong id="pdfReconTotalDrawer" style="font-size: 16px; color: #000000 !important; font-family: 'Outfit', sans-serif;">0.00</strong>
+                </div>
+                <div style="flex: 1; padding: 12px; border: 2px solid #000000 !important; background: #ffffff !important; text-align: center;">
+                    <span style="font-size: 12px; color: #000000 !important; display: block; margin-bottom: 5px; font-weight: bold;">صافي الفروقات</span>
+                    <strong id="pdfReconTotalDifference" style="font-size: 16px; color: #000000 !important; font-family: 'Outfit', sans-serif;">0.00</strong>
+                </div>
+            </div>
+
+            <table style="width: 100%; border-collapse: collapse; margin-bottom: 35px; font-size: 11px; border: 2px solid #000000 !important; direction: rtl !important; text-align: right !important;">
+                <thead>
+                    <tr style="background: #000000 !important; color: #ffffff !important; border-bottom: 2px solid #000000 !important;">
+                        <th style="padding: 10px; font-weight: 800; color: #ffffff !important; border: 1px solid #000000 !important;">تاريخ التسوية والوقت</th>
+                        <th style="padding: 10px; font-weight: 800; color: #ffffff !important; border: 1px solid #000000 !important; text-align: left;">الكاش بالسيستم</th>
+                        <th style="padding: 10px; font-weight: 800; color: #ffffff !important; border: 1px solid #000000 !important; text-align: left;">الكاش الفعلي بالدرج</th>
+                        <th style="padding: 10px; font-weight: 800; color: #ffffff !important; border: 1px solid #000000 !important; text-align: left;">الفارق</th>
+                        <th style="padding: 10px; font-weight: 800; color: #ffffff !important; border: 1px solid #000000 !important;">الحالة</th>
+                        <th style="padding: 10px; font-weight: 800; color: #ffffff !important; border: 1px solid #000000 !important;">المسؤول</th>
+                        <th style="padding: 10px; font-weight: 800; color: #ffffff !important; border: 1px solid #000000 !important;">ملاحظات</th>
+                    </tr>
+                </thead>
+                <tbody id="pdfReconBody" style="background: #ffffff !important;">
+                    <!-- Generated Dynamically by JS -->
+                </tbody>
+            </table>
+
+            <div style="display: flex; justify-content: space-between; margin-top: 40px; padding-top: 20px; border-top: 2px dashed #000000 !important;">
+                <div style="text-align: center; width: 220px;">
+                    <p style="font-size: 13px; margin: 0 0 40px 0; color: #000000 !important; font-weight: bold;">توقيع المحاسب المسؤول</p>
+                    <div style="border-bottom: 1.5px solid #000000 !important; width: 100%; height: 10px;"></div>
+                </div>
+                <div style="text-align: center; width: 220px;">
+                    <p style="font-size: 13px; margin: 0 0 40px 0; color: #000000 !important; font-weight: bold;">اعتماد إدارة الصيدلية</p>
+                    <div style="border-bottom: 1.5px solid #000000 !important; width: 100%; height: 10px;"></div>
+                </div>
+            </div>
+
+            <div style="margin-top: 50px; text-align: center; border-top: 2px solid #000000 !important; padding-top: 15px; font-size: 11px; color: #000000 !important; font-weight: bold;">
+                <p style="margin: 0;">تم إنشاء هذا الكشف المالي الرسمي إلكترونياً ويُعتبر معتمداً للدفاتر الحسابية والتدقيق.</p>
+            </div>
+        </div>
+    </div>
+
+    <!-- Monthly Report PDF Template -->
+    <div id="pdfMonthlyReportTemplate" style="display: none;">
+        <div class="pdf-wrapper" dir="rtl" style="font-family: 'Tajawal', 'Cairo', 'Arial', sans-serif !important; padding: 30px; color: #000000 !important; background: #ffffff !important; direction: rtl !important; text-align: right !important;">
+            <div class="pdf-header" style="display: flex; justify-content: space-between; align-items: center; border-bottom: 3px solid #000000 !important; padding-bottom: 15px; margin-bottom: 20px;">
+                <div class="pdf-brand">
+                    <div id="pdfReportLogoContainer" style="width: 70px; height: 70px; border: 2px solid #000000 !important; overflow: hidden; display: flex; align-items: center; justify-content: center; background: #ffffff !important;"></div>
+                    <div>
+                        <h1 id="pdfReportPharmacyName" style="font-size: 22px; font-weight: 800; margin: 0; color: #000000 !important;">صيدلية الوفاء</h1>
+                        <p style="font-size: 13px; color: #000000 !important; margin: 5px 0 0 0; font-weight: 500;">التقرير المالي الشهري الشامل للميزانية والمصاريف</p>
+                    </div>
+                </div>
+                <div class="pdf-meta" style="text-align: left; direction: ltr !important;">
+                    <p style="font-size: 12px; margin: 0; color: #000000 !important;"><span id="pdfReportPrintDate" style="font-family: 'Outfit', sans-serif; font-weight: bold;">--/--/----</span></p>
+                </div>
+            </div>
+            
+            <div style="text-align: center; margin: 20px 0;">
+                <h2 id="pdfReportMonthlyTitle" style="font-size: 18px; font-weight: 800; color: #000000 !important; margin: 0; display: inline-block; border-bottom: 2px solid #000000 !important; padding-bottom: 5px;">كشف الموقف المالي لشهر</h2>
+            </div>
+
+            <!-- Financial Key Metrics in PDF -->
+            <div style="display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 25px; justify-content: space-between;">
+                <div style="width: 18.5%; padding: 10px; border: 2.5px solid #000000 !important; background: #ffffff !important; text-align: center; margin-bottom: 10px;">
+                    <span style="font-size: 11px; color: #000000 !important; display: block; margin-bottom: 3px; font-weight: bold;">مبيعات السيستم</span>
+                    <strong id="pdfReportSales" style="font-size: 14px; color: #000000 !important; font-family: 'Outfit', sans-serif;">0.00</strong>
+                </div>
+                <div style="width: 18.5%; padding: 10px; border: 2.5px solid #000000 !important; background: #ffffff !important; text-align: center; margin-bottom: 10px;">
+                    <span style="font-size: 11px; color: #000000 !important; display: block; margin-bottom: 3px; font-weight: bold;">الكاش الفعلي بالدرج</span>
+                    <strong id="pdfReportDrawer" style="font-size: 14px; color: #000000 !important; font-family: 'Outfit', sans-serif;">0.00</strong>
+                </div>
+                <div style="width: 18.5%; padding: 10px; border: 2.5px solid #000000 !important; background: #ffffff !important; text-align: center; margin-bottom: 10px;">
+                    <span style="font-size: 11px; color: #000000 !important; display: block; margin-bottom: 3px; font-weight: bold;">صافي فروقات الكاش</span>
+                    <strong id="pdfReportDiscrepancies" style="font-size: 14px; color: #000000 !important; font-family: 'Outfit', sans-serif;">0.00</strong>
+                </div>
+                <div style="width: 18.5%; padding: 10px; border: 2.5px solid #000000 !important; background: #ffffff !important; text-align: center; margin-bottom: 10px;">
+                    <span style="font-size: 11px; color: #000000 !important; display: block; margin-bottom: 3px; font-weight: bold;">إجمالي الإيداعات</span>
+                    <strong id="pdfReportDeposits" style="font-size: 14px; color: #000000 !important; font-family: 'Outfit', sans-serif;">0.00</strong>
+                </div>
+                <div style="width: 18.5%; padding: 10px; border: 2.5px solid #000000 !important; background: #ffffff !important; text-align: center; margin-bottom: 10px;">
+                    <span style="font-size: 11px; color: #000000 !important; display: block; margin-bottom: 3px; font-weight: bold;">مصروفات العهدة</span>
+                    <strong id="pdfReportExpenses" style="font-size: 14px; color: #000000 !important; font-family: 'Outfit', sans-serif;">0.00</strong>
+                </div>
+            </div>
+
+            <!-- Financial items detailed breakdown table -->
+            <h3 style="font-size: 14px; font-weight: 700; color: #000000 !important; border-right: 4px solid #000000 !important; padding-right: 8px; margin-bottom: 12px; direction: rtl !important; text-align: right !important;">تفاصيل بنود التسويات والموازنة العامة</h3>
+            <table style="width: 100%; border-collapse: collapse; margin-bottom: 35px; font-size: 11px; border: 2px solid #000000 !important; direction: rtl !important; text-align: right !important;">
+                <thead>
+                    <tr style="background: #000000 !important; color: #ffffff !important; border-bottom: 2px solid #000000 !important;">
+                        <th style="padding: 10px; font-weight: 800; color: #ffffff !important; border: 1px solid #000000 !important;">البند المالي</th>
+                        <th style="padding: 10px; font-weight: 800; color: #ffffff !important; border: 1px solid #000000 !important; text-align: left;">القيمة</th>
+                        <th style="padding: 10px; font-weight: 800; color: #ffffff !important; border: 1px solid #000000 !important;">ملاحظات وتحليلات البند</th>
+                    </tr>
+                </thead>
+                <tbody id="pdfReportDetailedBody" style="background: #ffffff !important;">
+                    <!-- Dynamically generated rows -->
+                </tbody>
+            </table>
+
+            <div style="display: flex; justify-content: space-between; margin-top: 40px; padding-top: 20px; border-top: 2px dashed #000000 !important;">
+                <div style="text-align: center; width: 220px;">
+                    <p style="font-size: 13px; margin: 0 0 40px 0; color: #000000 !important; font-weight: bold;">توقيع المحاسب / المدير المالي</p>
+                    <div style="border-bottom: 1.5px solid #000000 !important; width: 100%; height: 10px;"></div>
+                </div>
+                <div style="text-align: center; width: 220px;">
+                    <p style="font-size: 13px; margin: 0 0 40px 0; color: #000000 !important; font-weight: bold;">اعتماد المالك والمدير العام</p>
+                    <div style="border-bottom: 1.5px solid #000000 !important; width: 100%; height: 10px;"></div>
+                </div>
+            </div>
+
+            <div style="margin-top: 50px; text-align: center; border-top: 2px solid #000000 !important; padding-top: 15px; font-size: 11px; color: #000000 !important; font-weight: bold;">
+                <p style="margin: 0;">تم إعداد هذا الكشف المالي الشامل إلكترونياً بواسطة نظام الإدارة المالية للصيدليات.</p>
+            </div>
+        </div>
+    </div>
+
+    <!-- Application Script -->
+    <script src="app.js"></script>
+</body>
+</html>

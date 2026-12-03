@@ -1,0 +1,11 @@
+# Never upload the local database (contains financial data & user passwords)
+data/
+PharmacyData/
+*.tmp.json
+*.backup.json
+
+# Local-only server scripts (the downloadable versions live in /downloads)
+server.js
+server.py
+server.ps1
+تشغيل_البرنامج.bat
