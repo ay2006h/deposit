@@ -705,15 +705,9 @@ async function handleSaveClosingRecon(payload) {
     const systemCash = Number(payload.systemCash) || 0;
     const openingCash = payload.openingCash !== undefined && payload.openingCash !== null ? Number(payload.openingCash) : null;
 
-    let baselineCash = shiftCtx.prevShiftCash;
-    let baselineSource = "deposit-prev-shift";
-    if (payload.baselineMode === "opening" && openingCash !== null) {
-        baselineCash = openingCash;
-        baselineSource = "pos-opening";
-    } else if (payload.baselineMode === "zero") {
-        baselineCash = 0;
-        baselineSource = "zero";
-    }
+    // Always anchor to deposit's prevShiftCash so deposit's cumulative drawer total equals closingCash!
+    const baselineCash = shiftCtx.prevShiftCash;
+    const baselineSource = "deposit-prev-shift";
 
     const todayActualCash = closingCash - baselineCash + shiftCtx.shiftDeposits + shiftCtx.shiftDrawerExpenses;
     const difference = todayActualCash - systemCash;
@@ -823,6 +817,75 @@ async function handleSaveClosingRecon(payload) {
     };
 }
 
+function compareSemver(a, b) {
+    const pa = String(a || "0").replace(/[^0-9.]/g, "").split(".");
+    const pb = String(b || "0").replace(/[^0-9.]/g, "").split(".");
+    for (let i = 0; i < 3; i++) {
+        const va = parseInt(pa[i] || "0", 10) || 0;
+        const vb = parseInt(pb[i] || "0", 10) || 0;
+        if (va > vb) return 1;
+        if (va < vb) return -1;
+    }
+    return 0;
+}
+
+let cachedRemoteManifest = { fetchedAt: 0, data: null };
+
+async function handleCheckServerUpdate(payload = {}) {
+    const settings = await getSettings();
+    const force = Boolean(payload && payload.force);
+    const now = Date.now();
+
+    const ping = await handlePing();
+    const syncOnline = Boolean(ping.ok);
+    const printOnline = Boolean(ping.printOk);
+
+    let runningVersion = null;
+    if (syncOnline && ping.data && ping.data.version) {
+        runningVersion = String(ping.data.version);
+    } else if (printOnline) {
+        try {
+            const st = await fetchJsonWithTimeout(`${settings.printServerUrl}/status`, {}, 1500);
+            if (st.ok && st.data) {
+                runningVersion = String(st.data.version || (st.data.config && st.data.config.version) || "3.0.0");
+            }
+        } catch (_) {}
+    } else if (syncOnline) {
+        runningVersion = "1.0.0";
+    }
+
+    if (force || !cachedRemoteManifest.data || now - cachedRemoteManifest.fetchedAt > 10 * 60 * 1000) {
+        try {
+            const baseDeposit = settings.depositAppUrl.replace(/\/+$/, "");
+            const mRes = await fetchJsonWithTimeout(`${baseDeposit}/downloads/server_version.json?t=${now}`, {}, 3000);
+            if (mRes.ok && mRes.data && mRes.data.latestVersion) {
+                cachedRemoteManifest = { fetchedAt: now, data: mRes.data };
+            }
+        } catch (_) {}
+    }
+
+    const manifest = cachedRemoteManifest.data || {
+        latestVersion: "3.2.0",
+        downloadUrl: "https://deposit-rust-three.vercel.app/downloads/Pharmacy_Local_Server.bat",
+        changelog: ""
+    };
+
+    const updateAvailable = Boolean(
+        runningVersion !== null && compareSemver(runningVersion, manifest.latestVersion) < 0
+    );
+
+    return {
+        ok: true,
+        syncOnline,
+        printOnline,
+        runningVersion,
+        latestVersion: manifest.latestVersion,
+        downloadUrl: manifest.downloadUrl,
+        changelog: manifest.changelog || "",
+        updateAvailable
+    };
+}
+
 chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     (async () => {
         if (!msg || !msg.type) {
@@ -862,6 +925,9 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
                 break;
             case "GET_PRINTER_STATUS":
                 sendResponse(await handleGetPrinterStatus());
+                break;
+            case "CHECK_SERVER_UPDATE":
+                sendResponse(await handleCheckServerUpdate(msg.payload || {}));
                 break;
             default:
                 sendResponse({ ok: false, error: `Unknown message type: ${msg.type}` });

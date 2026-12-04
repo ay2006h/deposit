@@ -35,6 +35,14 @@
       ]
     },
     {
+      "source": "/downloads/(.*)\\.json",
+      "headers": [
+        { "key": "Content-Type", "value": "application/json; charset=utf-8" },
+        { "key": "Cache-Control", "value": "no-cache" },
+        { "key": "Access-Control-Allow-Origin", "value": "*" }
+      ]
+    },
+    {
       "source": "/(index.html|app.js|style.css)",
       "headers": [
         { "key": "Cache-Control", "value": "no-cache" }

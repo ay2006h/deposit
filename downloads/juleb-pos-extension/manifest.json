@@ -2,8 +2,8 @@
   "manifest_version": 3,
   "name": "نظام الصيدلية المالي - ربط جوليب وطباعة الملصقات",
   "short_name": "ربط جوليب",
-  "version": "2.0.0",
-  "description": "ربط نقطة بيع جوليب بنظام الصيدلية المالي (deposit) وطابعة ملصقات الأدوية (AHL): عدّ الكاش، طباعة بالباركود/GTIN، واستخراج المنتجات لإكسل.",
+  "version": "2.1.0",
+  "description": "ربط نقطة بيع جوليب بنظام الصيدلية المالي (deposit) وطابعة ملصقات الأدوية (AHL): عدّ الكاش، طرق الدفع، طباعة بالباركود/GTIN، واستخراج المنتجات لإكسل.",
   "icons": {
     "16": "icons/icon16.png",
     "48": "icons/icon48.png",
@@ -16,6 +16,7 @@
   "host_permissions": [
     "https://*.juleb.com/*",
     "https://label.ahesolu.com/*",
+    "https://deposit-rust-three.vercel.app/*",
     "http://127.0.0.1:8080/*",
     "http://localhost:8080/*",
     "http://127.0.0.1:9123/*",

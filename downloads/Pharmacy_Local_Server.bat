@@ -13,8 +13,10 @@ exit /b
 $ErrorActionPreference = "Continue"
 try { [Console]::OutputEncoding = [System.Text.Encoding]::UTF8 } catch {}
 
+$serverVersion = "3.2.0"
 $syncPort = if ($env:PFS_PORT_SYNC) { [int]$env:PFS_PORT_SYNC } else { 8080 }
 $printPort = if ($env:PFS_PORT_PRINT) { [int]$env:PFS_PORT_PRINT } else { 9123 }
+$versionManifestUrl = "https://deposit-rust-three.vercel.app/downloads/server_version.json"
 
 $cfgDir = Join-Path $env:APPDATA "Pharmacy_Unified_Server"
 if (-not (Test-Path $cfgDir)) { New-Item -ItemType Directory -Path $cfgDir -Force | Out-Null }
@@ -550,11 +552,11 @@ $gIcon.Dispose()
 
 $trayIcon = New-Object System.Windows.Forms.NotifyIcon
 $trayIcon.Icon = [System.Drawing.Icon]::FromHandle($bmpIcon.GetHicon())
-$trayIcon.Text = "Pharmacy Unified Server ($syncPort & $printPort)"
+$trayIcon.Text = "Pharmacy Unified Server v$serverVersion ($syncPort & $printPort)"
 $trayIcon.Visible = $true
 
 $contextMenu = New-Object System.Windows.Forms.ContextMenuStrip
-$statusItem = New-Object System.Windows.Forms.ToolStripMenuItem("Pharmacy Unified Server: Online ($syncPort & $printPort)")
+$statusItem = New-Object System.Windows.Forms.ToolStripMenuItem("Pharmacy Unified Server v$serverVersion`: Online ($syncPort & $printPort)")
 $statusItem.Enabled = $false
 [void]$contextMenu.Items.Add($statusItem)
 [void]$contextMenu.Items.Add((New-Object System.Windows.Forms.ToolStripSeparator))
@@ -597,6 +599,40 @@ $openDataItem.add_Click({ Start-Process "explorer.exe" $DataDir })
 
 [void]$contextMenu.Items.Add((New-Object System.Windows.Forms.ToolStripSeparator))
 
+function Compare-SemverStr([string]$a, [string]$b) {
+    $pa = ($a -replace '[^0-9.]', '').Split('.')
+    $pb = ($b -replace '[^0-9.]', '').Split('.')
+    for ($i = 0; $i -lt 3; $i++) {
+        $va = if ($i -lt $pa.Length -and $pa[$i]) { [int]$pa[$i] } else { 0 }
+        $vb = if ($i -lt $pb.Length -and $pb[$i]) { [int]$pb[$i] } else { 0 }
+        if ($va -gt $vb) { return 1 }
+        if ($va -lt $vb) { return -1 }
+    }
+    return 0
+}
+
+function Invoke-TrayUpdateCheck([bool]$interactive = $true) {
+    try {
+        [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+        $meta = Invoke-RestMethod -Uri "$versionManifestUrl`?t=$([DateTimeOffset]::UtcNow.ToUnixTimeSeconds())" -TimeoutSec 3 -ErrorAction Stop
+        if ($meta -and $meta.latestVersion -and ((Compare-SemverStr $meta.latestVersion $serverVersion) -gt 0)) {
+            $dl = if ($meta.downloadUrl) { [string]$meta.downloadUrl } else { "https://deposit-rust-three.vercel.app/downloads/Pharmacy_Local_Server.bat" }
+            try { $trayIcon.ShowBalloonTip(5000, "Server Update Available (v$($meta.latestVersion))", "Current: v$serverVersion. Opening download link...", [System.Windows.Forms.ToolTipIcon]::Info) } catch {}
+            if ($interactive) { Start-Process $dl }
+        } elseif ($interactive) {
+            try { $trayIcon.ShowBalloonTip(3000, "Pharmacy Unified Server", "You are running the latest version (v$serverVersion).", [System.Windows.Forms.ToolTipIcon]::Info) } catch {}
+        }
+    } catch {
+        if ($interactive) {
+            try { $trayIcon.ShowBalloonTip(3000, "Update Check", "Could not reach update server.", [System.Windows.Forms.ToolTipIcon]::Warning) } catch {}
+        }
+    }
+}
+
+$checkUpdateItem = New-Object System.Windows.Forms.ToolStripMenuItem("Check for Server Update")
+$checkUpdateItem.add_Click({ Invoke-TrayUpdateCheck -interactive $true })
+[void]$contextMenu.Items.Add($checkUpdateItem)
+
 $autoStartItem = New-Object System.Windows.Forms.ToolStripMenuItem("Auto-Start with Windows")
 $autoStartItem.Checked = (Test-AutoStartEnabled)
 $autoStartItem.add_Click({
@@ -629,9 +665,10 @@ function Handle-PrintEndpoints($req, $res, [string]$path, [string]$method) {
         $printersList = Get-InstalledPrinters
         Send-ObjJson $res @{
             status = "online"
-            message = "Pharmacy Unified Print & Sync Server (v3.1)"
+            version = $serverVersion
+            message = "Pharmacy Unified Print & Sync Server (v$serverVersion)"
             config = @{
-                version = "3.1"
+                version = $serverVersion
                 method = "VECTOR_BLACK_RECTS"
                 background = $true
                 autostart = (Test-AutoStartEnabled)
@@ -728,6 +765,7 @@ function Handle-SyncHttp($ctx) {
         if ($path -eq "/api/ping" -and $method -eq "GET") {
             Send-ObjJson $res @{
                 ok = $true
+                version = $serverVersion
                 port = $syncPort
                 printPort = $printPort
                 posBridge = $true
@@ -893,10 +931,37 @@ function Handle-PrintHttp($ctx) {
 
 $pendingSync = if ($listenerSync) { $listenerSync.GetContextAsync() } else { $null }
 $pendingPrint = if ($listenerPrint) { $listenerPrint.GetContextAsync() } else { $null }
+$startupCheckDueAt = [DateTime]::UtcNow.AddSeconds(8)
+$startupCheckClient = $null
+$startupCheckTask = $null
+$startupCheckDone = ($env:PFS_SKIP_UPDATE_CHECK -eq "1")
 
 while ($script:keepRunning) {
     [System.Windows.Forms.Application]::DoEvents()
     $didWork = $false
+
+    if (-not $startupCheckDone) {
+        if ($null -eq $startupCheckTask -and [DateTime]::UtcNow -ge $startupCheckDueAt) {
+            try {
+                [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+                $startupCheckClient = New-Object System.Net.WebClient
+                $startupCheckTask = $startupCheckClient.DownloadStringTaskAsync("$versionManifestUrl`?t=$([DateTimeOffset]::UtcNow.ToUnixTimeSeconds())")
+            } catch {
+                $startupCheckDone = $true
+            }
+        } elseif ($null -ne $startupCheckTask -and $startupCheckTask.IsCompleted) {
+            $startupCheckDone = $true
+            try {
+                if (-not $startupCheckTask.IsFaulted -and -not $startupCheckTask.IsCanceled) {
+                    $meta = $startupCheckTask.Result | ConvertFrom-Json
+                    if ($meta -and $meta.latestVersion -and ((Compare-SemverStr $meta.latestVersion $serverVersion) -gt 0)) {
+                        try { $trayIcon.ShowBalloonTip(5000, "Server Update Available (v$($meta.latestVersion))", "Right-click Tray Icon -> Check for Server Update", [System.Windows.Forms.ToolTipIcon]::Info) } catch {}
+                    }
+                }
+            } catch {}
+            try { if ($startupCheckClient) { $startupCheckClient.Dispose() } } catch {}
+        }
+    }
 
     if ($pendingSync -and $pendingSync.IsCompleted) {
         $didWork = $true

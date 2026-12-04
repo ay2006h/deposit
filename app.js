@@ -70,6 +70,7 @@ window.testLocalSyncServer = async function() {
                 statusEl.textContent = "✅ السيرفر المحلي يعمل والمزامنة بين المتصفحات مفعّلة";
             }
             await checkServerForUpdates();
+            checkLocalServerVersionUpdate();
             return true;
         }
     } catch (_) {}
@@ -80,6 +81,75 @@ window.testLocalSyncServer = async function() {
     updateServerSyncBadge("offline");
     return false;
 };
+
+const EXPECTED_SERVER_VERSION = "3.2.0";
+let _serverUpdateBannerShown = false;
+let _lastVersionCheckAt = 0;
+
+function compareSemver(a, b) {
+    const pa = String(a || "0").replace(/[^0-9.]/g, "").split(".");
+    const pb = String(b || "0").replace(/[^0-9.]/g, "").split(".");
+    for (let i = 0; i < 3; i++) {
+        const va = parseInt(pa[i] || "0", 10) || 0;
+        const vb = parseInt(pb[i] || "0", 10) || 0;
+        if (va > vb) return 1;
+        if (va < vb) return -1;
+    }
+    return 0;
+}
+
+async function checkLocalServerVersionUpdate(force = false) {
+    const now = Date.now();
+    if (!force && now - _lastVersionCheckAt < 30000) return;
+    _lastVersionCheckAt = now;
+
+    const bannerEl = document.getElementById("serverUpdateBanner");
+    const detailsEl = document.getElementById("serverUpdateDetails");
+    const dlLinkEl = document.getElementById("serverUpdateDownloadLink");
+    if (!bannerEl) return;
+
+    let runningVersion = null;
+    try {
+        const pingRes = await fetchWithTimeout(`${getSharedServerBaseUrl()}/api/ping`, {}, 2000);
+        if (!pingRes.ok) return;
+        const pingJson = await pingRes.json();
+        if (!pingJson || !pingJson.ok) return;
+        runningVersion = pingJson.version || "1.0.0";
+    } catch (_) {
+        return;
+    }
+
+    let latestVersion = EXPECTED_SERVER_VERSION;
+    let downloadUrl = "downloads/Pharmacy_Local_Server.bat";
+    try {
+        const verRes = await fetchWithTimeout(`downloads/server_version.json?t=${now}`, {}, 2500);
+        if (verRes.ok) {
+            const verJson = await verRes.json();
+            if (verJson && verJson.latestVersion) latestVersion = verJson.latestVersion;
+            if (verJson && verJson.downloadUrl) downloadUrl = verJson.downloadUrl;
+        }
+    } catch (_) {}
+
+    if (compareSemver(runningVersion, latestVersion) < 0) {
+        if (!window._serverUpdateDismissed) {
+            if (detailsEl) {
+                detailsEl.textContent = `(الإصدار الحالي على جهازك: v${runningVersion} ← الإصدار الجديد: v${latestVersion})`;
+            }
+            if (dlLinkEl) dlLinkEl.href = downloadUrl;
+            bannerEl.style.display = "flex";
+        }
+        _serverUpdateBannerShown = true;
+    } else {
+        bannerEl.style.display = "none";
+        if (_serverUpdateBannerShown) {
+            _serverUpdateBannerShown = false;
+            window._serverUpdateDismissed = false;
+            if (typeof showToast === "function") {
+                showToast(`✅ تم تحديث السيرفر الموحّد بنجاح إلى الإصدار v${runningVersion}`, "success");
+            }
+        }
+    }
+}
 
 function updateServerSyncBadge(status, customLabel = null) {
     serverSyncState.status = status;
@@ -336,12 +406,17 @@ function startServerSyncWatchers() {
     });
     // Poll lightweight metadata every 5 seconds (every 20s while the local server is offline)
     let offlineTicks = 0;
+    let versionTicks = 0;
     setInterval(() => {
         if (serverSyncState.status === "offline") {
             offlineTicks++;
             if (offlineTicks % 4 !== 0) return;
         } else {
             offlineTicks = 0;
+            versionTicks++;
+            if (versionTicks % 6 === 0 || _serverUpdateBannerShown) {
+                checkLocalServerVersionUpdate(true);
+            }
         }
         checkServerForUpdates();
     }, 5000);
@@ -363,6 +438,9 @@ document.addEventListener("DOMContentLoaded", async () => {
 
     // 5. Keep all open browsers synced automatically
     startServerSyncWatchers();
+
+    // 6. Check if local unified server needs update
+    checkLocalServerVersionUpdate(true);
 });
 
 // Initialize app state from Shared Local Server or LocalStorage fallback
@@ -1750,12 +1828,15 @@ function renderCashReconciliation() {
         const sourceBadgeHtml = r.source === "juleb-pos"
             ? `<br><span class="status-badge status-cyan" style="font-size: 10px; padding: 1px 6px; margin-top: 3px; display: inline-block;">جوليب POS</span>`
             : '';
+        const drawerTotalHtml = (r.closingCash !== undefined && r.closingCash !== null)
+            ? `<br><span style="font-size: 11px; color: var(--text-muted); font-family: var(--font-num);">إجمالي الدرج: ${formatNumber(r.closingCash)} ${escapeHtml(state.settings.currencySymbol)}</span>`
+            : '';
 
         html += `
             <tr>
                 <td class="font-number">${escapeHtml(r.date)}${timeHtml}</td>
                 <td class="font-number">${formatNumber(r.systemCash)} ${escapeHtml(state.settings.currencySymbol)}</td>
-                <td class="font-number">${formatNumber(r.drawerCash)} ${escapeHtml(state.settings.currencySymbol)}</td>
+                <td class="font-number">${formatNumber(r.drawerCash)} ${escapeHtml(state.settings.currencySymbol)}${drawerTotalHtml}</td>
                 <td class="font-number ${diffColorClass}">${diffPrefix}${formatNumber(r.difference)} ${escapeHtml(state.settings.currencySymbol)}</td>
                 <td><span class="status-badge ${badgeClass}">${escapeHtml(r.status)}</span></td>
                 <td class="font-bold">${escapeHtml(r.performedBy || 'غير معروف')}${sourceBadgeHtml}</td>

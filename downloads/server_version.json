@@ -1,0 +1,6 @@
+{
+  "latestVersion": "3.2.0",
+  "releasedAt": "2026-12-04",
+  "downloadUrl": "https://deposit-rust-three.vercel.app/downloads/Pharmacy_Local_Server.bat",
+  "changelog": "السيرفر الموحّد (8080 + 9123) مع تنبيه التحديثات التلقائي ومزامنة فورية بين نظام الحسابات وبرنامج الملصقات"
+}

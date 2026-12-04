@@ -693,3 +693,31 @@
     box-shadow: 0 14px 36px rgba(0, 0, 0, 0.5);
     direction: rtl;
 }
+
+/* Non-blocking Floating Scan Action Banner */
+#pfs-scan-banner {
+    position: fixed;
+    top: 16px;
+    right: 16px;
+    z-index: 2147483638;
+    direction: rtl;
+    background: rgba(15, 23, 42, 0.96);
+    border: 1px solid rgba(56, 189, 248, 0.55);
+    border-radius: 14px;
+    padding: 10px 14px;
+    color: #f8fafc;
+    box-shadow: 0 16px 38px rgba(0, 0, 0, 0.55);
+    backdrop-filter: blur(8px);
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+    max-width: min(520px, calc(100vw - 32px));
+    font-family: "Cairo", "Tajawal", "Segoe UI", Tahoma, sans-serif;
+}
+
+.pfs-pos-btn-mini.warn {
+    background: rgba(245, 158, 11, 0.22);
+    border-color: rgba(245, 158, 11, 0.6);
+    color: #fde68a;
+}

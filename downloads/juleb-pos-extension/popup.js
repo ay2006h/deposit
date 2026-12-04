@@ -10,6 +10,9 @@ async function initPopup() {
     const statusBadge = document.getElementById("serverStatusBadge");
     const printerBadge = document.getElementById("printerStatusBadge");
     const sessionCard = document.getElementById("sessionInfoCard");
+    const updateBox = document.getElementById("popupUpdateBox");
+    const updateText = document.getElementById("popupUpdateText");
+    const updateLink = document.getElementById("popupUpdateLink");
     const serverUrlInput = document.getElementById("serverUrlInput");
     const printServerUrlInput = document.getElementById("printServerUrlInput");
     const depositUrlInput = document.getElementById("depositAppUrlInput");
@@ -17,10 +20,11 @@ async function initPopup() {
     const autoOpenChk = document.getElementById("autoPromptOpenChk");
     const saveMsg = document.getElementById("saveMsg");
 
-    const [settingsRes, ctxRes, labelRes] = await Promise.all([
+    const [settingsRes, ctxRes, labelRes, updateRes] = await Promise.all([
         sendBg("GET_SETTINGS"),
         sendBg("GET_POS_CONTEXT"),
-        sendBg("GET_LABEL_DATA")
+        sendBg("GET_LABEL_DATA"),
+        sendBg("CHECK_SERVER_UPDATE")
     ]);
 
     if (settingsRes.ok && settingsRes.settings) {
@@ -47,11 +51,20 @@ async function initPopup() {
         printerBadge.textContent = "9123 مغلق";
     }
 
+    if (updateRes && updateRes.ok && updateRes.updateAvailable) {
+        updateBox.style.display = "block";
+        updateText.textContent = `🔄 يتوفر تحديث جديد للسيرفر الموحّد (v${updateRes.latestVersion}) — الحالي: v${updateRes.runningVersion}`;
+        if (updateRes.downloadUrl) updateLink.href = updateRes.downloadUrl;
+    } else {
+        updateBox.style.display = "none";
+    }
+
     const currency = (ctxRes && ctxRes.currencySymbol) || "ج.م";
     const pinnedCount = (labelRes && labelRes.data && Array.isArray(labelRes.data.pinnedRecipes))
         ? labelRes.data.pinnedRecipes.length
         : 0;
     const printerName = (labelRes && labelRes.activePrinter) || "غير محددة";
+    const verLabel = (updateRes && updateRes.runningVersion) ? `v${updateRes.runningVersion}` : "غير متصل";
 
     let infoHtml = "";
     if (ctxRes && ctxRes.activeSession) {
@@ -60,7 +73,7 @@ async function initPopup() {
     } else {
         infoHtml += `<div>لا توجد جلسة مفتوحة مسجّلة حالياً.</div>`;
     }
-    infoHtml += `<div><strong>الطابعة:</strong> ${printerName} | <strong>الوصفات المثبتة:</strong> ${pinnedCount}</div>`;
+    infoHtml += `<div><strong>السيرفر:</strong> ${verLabel} | <strong>الطابعة:</strong> ${printerName} | <strong>المثبتة:</strong> ${pinnedCount}</div>`;
     sessionCard.innerHTML = infoHtml;
 
     const sendToActiveTab = async (type) => {
@@ -76,6 +89,7 @@ async function initPopup() {
 
     document.getElementById("btnLabelModal").addEventListener("click", () => sendToActiveTab("TRIGGER_LABEL_MODAL"));
     document.getElementById("btnExportModal").addEventListener("click", () => sendToActiveTab("TRIGGER_EXPORT_MODAL"));
+    document.getElementById("btnPaymentsModal").addEventListener("click", () => sendToActiveTab("TRIGGER_PAYMENTS_MODAL"));
     document.getElementById("btnOpenPosModal").addEventListener("click", () => sendToActiveTab("TRIGGER_OPEN_MODAL"));
     document.getElementById("btnClosePosModal").addEventListener("click", () => sendToActiveTab("TRIGGER_CLOSE_MODAL"));
     document.getElementById("btnToggleToolbar").addEventListener("click", () => sendToActiveTab("TOGGLE_TOOLBAR_VISIBILITY"));

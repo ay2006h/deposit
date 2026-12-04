@@ -3,6 +3,8 @@
 
     let syncTimer = null;
     let isPulling = false;
+    let updateBannerShown = false;
+    let updateDismissed = false;
 
     function safeJsonParse(raw, fallback) {
         try {
@@ -82,6 +84,52 @@
         }
     }
 
+    function showToastMsg(text) {
+        const el = document.createElement("div");
+        el.style.cssText = "position:fixed;top:16px;left:50%;transform:translateX(-50%);z-index:999999;background:#0f172a;color:#6ee7b7;border:1px solid #10b981;border-radius:10px;padding:10px 18px;font-family:Cairo,Tahoma,sans-serif;font-size:13px;font-weight:700;direction:rtl;box-shadow:0 12px 28px rgba(0,0,0,0.4);";
+        el.textContent = text;
+        document.body.appendChild(el);
+        setTimeout(() => { if (el.parentNode) el.remove(); }, 4500);
+    }
+
+    async function checkUnifiedServerUpdate(force = false) {
+        const res = await sendBg("CHECK_SERVER_UPDATE", { force });
+        if (!res || !res.ok) return;
+
+        const existing = document.getElementById("pfs-label-update-banner");
+        if (res.updateAvailable) {
+            updateBannerShown = true;
+            if (updateDismissed || existing) return;
+
+            const banner = document.createElement("div");
+            banner.id = "pfs-label-update-banner";
+            banner.style.cssText = "position:sticky;top:0;z-index:99999;background:linear-gradient(135deg,#0f172a,#1e293b);border-bottom:2px solid #f59e0b;color:#f8fafc;padding:10px 16px;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;direction:rtl;font-family:Cairo,Tahoma,sans-serif;";
+            banner.innerHTML = `
+                <div style="display:flex;align-items:center;gap:8px;font-size:13px;">
+                    <span>🔄</span>
+                    <strong style="color:#fbbf24;">يتوفر تحديث جديد للسيرفر الموحّد (v${res.latestVersion})</strong>
+                    <span style="color:#cbd5e1;font-size:12px;">الإصدار الحالي: v${res.runningVersion || "?"} — التحديث يخدم برنامج الملصقات والحسابات معاً</span>
+                </div>
+                <div style="display:flex;align-items:center;gap:8px;">
+                    <a href="${res.downloadUrl}" target="_blank" rel="noopener" style="background:#10b981;color:#fff;padding:6px 12px;border-radius:8px;text-decoration:none;font-size:12.5px;font-weight:700;">⬇ تحميل وتحديث السيرفر</a>
+                    <button type="button" id="pfsLabelDismissUpdate" style="background:#334155;color:#e2e8f0;border:none;padding:6px 10px;border-radius:8px;cursor:pointer;font-size:12px;">لاحقاً</button>
+                </div>
+            `;
+            document.body.prepend(banner);
+            banner.querySelector("#pfsLabelDismissUpdate").addEventListener("click", () => {
+                updateDismissed = true;
+                banner.remove();
+            });
+        } else {
+            if (existing) existing.remove();
+            if (updateBannerShown) {
+                updateBannerShown = false;
+                updateDismissed = false;
+                showToastMsg(`✅ تم تحديث السيرفر الموحّد بنجاح إلى الإصدار v${res.runningVersion}`);
+            }
+        }
+    }
+
     function scheduleSync(delayMs = 500) {
         if (syncTimer) clearTimeout(syncTimer);
         syncTimer = setTimeout(pushLabelSnapshotNow, delayMs);
@@ -98,7 +146,11 @@
 
     setInterval(() => {
         pushLabelSnapshotNow();
-    }, 30000);
+        checkUnifiedServerUpdate(updateBannerShown);
+    }, 20000);
 
-    setTimeout(pushLabelSnapshotNow, 1200);
+    setTimeout(() => {
+        pushLabelSnapshotNow();
+        checkUnifiedServerUpdate(true);
+    }, 1200);
 })();

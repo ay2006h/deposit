@@ -52,12 +52,15 @@
     let lastCheckedRouteKey = "";
     let promptedOpenKeys = new Set();
     let cachedProductFieldsMeta = null;
+    let cachedBranchContext = null;
+    let recentScannedItems = [];
 
     let cachedToolbarContext = {
         serverOnline: false,
         printerOnline: false,
         activeSession: null,
-        currencySymbol: "ج.م"
+        currencySymbol: "ج.م",
+        updateInfo: null
     };
 
     let toolbarState = {
@@ -149,6 +152,32 @@
         }
     }
 
+    function getAllowedCompanyIds() {
+        const raw = getQueryParam("cids") || getHashParam("cids");
+        if (raw) {
+            const ids = raw.split(/[,\-]/).map(s => parseInt(s.trim(), 10)).filter(n => !isNaN(n) && n > 0);
+            if (ids.length > 0) return ids;
+        }
+        try {
+            const m = document.cookie.match(/(?:^|;\s*)cids=([^;]+)/);
+            if (m && m[1]) {
+                const decoded = decodeURIComponent(m[1]);
+                const ids = decoded.split(/[,\-]/).map(s => parseInt(s.trim(), 10)).filter(n => !isNaN(n) && n > 0);
+                if (ids.length > 0) return ids;
+            }
+        } catch (_) {}
+        return [];
+    }
+
+    function getOdooContext(extra = {}) {
+        const cids = getAllowedCompanyIds();
+        const ctx = { ...extra };
+        if (cids.length > 0 && !ctx.allowed_company_ids) {
+            ctx.allowed_company_ids = cids;
+        }
+        return ctx;
+    }
+
     function parseSessionIdFromUrl() {
         const hashModel = getHashParam("model");
         const hashId = getHashParam("id");
@@ -165,6 +194,10 @@
     }
 
     async function odooCallKw(model, method, args = [], kwargs = {}) {
+        const mergedKwargs = {
+            ...kwargs,
+            context: getOdooContext((kwargs && kwargs.context) || {})
+        };
         const res = await fetch(`/web/dataset/call_kw/${model}/${method}`, {
             method: "POST",
             credentials: "same-origin",
@@ -172,7 +205,7 @@
             body: JSON.stringify({
                 jsonrpc: "2.0",
                 method: "call",
-                params: { model, method, args, kwargs },
+                params: { model, method, args, kwargs: mergedKwargs },
                 id: Math.floor(Math.random() * 1e9)
             })
         });
@@ -184,16 +217,92 @@
         return json.result;
     }
 
+    async function resolvePosBranchContext(force = false) {
+        if (cachedBranchContext && !force) return cachedBranchContext;
+        const configIdParam = getQueryParam("config_id");
+        const configId = configIdParam && /^\d+$/.test(configIdParam) ? Number(configIdParam) : null;
+        const cids = getAllowedCompanyIds();
+        const info = {
+            configId,
+            configName: null,
+            companyId: cids[0] || null,
+            warehouseId: null,
+            warehouseName: null,
+            locationId: null,
+            locationName: null
+        };
+
+        try {
+            let cfgRows = [];
+            if (configId) {
+                cfgRows = await odooCallKw("pos.config", "read", [[configId]], {
+                    fields: ["id", "name", "company_id", "picking_type_id"]
+                });
+            } else {
+                const domain = cids.length ? [["company_id", "in", cids]] : [];
+                cfgRows = await odooCallKw("pos.config", "search_read", [domain], {
+                    fields: ["id", "name", "company_id", "picking_type_id"],
+                    limit: 1
+                });
+            }
+
+            if (Array.isArray(cfgRows) && cfgRows.length > 0) {
+                const cfg = cfgRows[0];
+                info.configId = cfg.id;
+                info.configName = cfg.name;
+                if (Array.isArray(cfg.company_id)) info.companyId = cfg.company_id[0];
+
+                const pickingTypeId = Array.isArray(cfg.picking_type_id) ? cfg.picking_type_id[0] : null;
+                if (pickingTypeId) {
+                    const ptRows = await odooCallKw("stock.picking.type", "read", [[pickingTypeId]], {
+                        fields: ["id", "warehouse_id", "default_location_src_id"]
+                    });
+                    if (Array.isArray(ptRows) && ptRows.length > 0) {
+                        const pt = ptRows[0];
+                        if (Array.isArray(pt.warehouse_id)) {
+                            info.warehouseId = pt.warehouse_id[0];
+                            info.warehouseName = pt.warehouse_id[1];
+                        }
+                        if (Array.isArray(pt.default_location_src_id)) {
+                            info.locationId = pt.default_location_src_id[0];
+                            info.locationName = pt.default_location_src_id[1];
+                        }
+                    }
+                }
+
+                if (info.warehouseId && !info.locationId) {
+                    const whRows = await odooCallKw("stock.warehouse", "read", [[info.warehouseId]], {
+                        fields: ["id", "name", "lot_stock_id"]
+                    });
+                    if (Array.isArray(whRows) && whRows.length > 0 && Array.isArray(whRows[0].lot_stock_id)) {
+                        info.locationId = whRows[0].lot_stock_id[0];
+                        info.locationName = whRows[0].lot_stock_id[1];
+                    }
+                }
+            }
+        } catch (_) {}
+
+        cachedBranchContext = info;
+        return info;
+    }
+
     async function resolveActiveOdooSessionInfo() {
         const configIdParam = getQueryParam("config_id");
         const configId = configIdParam && /^\d+$/.test(configIdParam) ? Number(configIdParam) : null;
+        const uidParam = getQueryParam("uid");
+        const uid = uidParam && /^\d+$/.test(uidParam) ? Number(uidParam) : null;
         let sessionId = parseSessionIdFromUrl();
+
+        const sessionFields = [
+            "id", "name", "state", "config_id", "user_id",
+            "cash_register_balance_start", "cash_register_total_entry_encoding",
+            "cash_register_balance_end", "cash_register_balance_end_real",
+            "total_payments_amount"
+        ];
 
         try {
             if (sessionId) {
-                const rows = await odooCallKw("pos.session", "read", [[sessionId]], {
-                    fields: ["id", "name", "state", "config_id", "user_id", "cash_register_balance_start", "cash_register_total_entry_encoding", "cash_register_balance_end", "cash_register_balance_end_real"]
-                });
+                const rows = await odooCallKw("pos.session", "read", [[sessionId]], { fields: sessionFields });
                 if (Array.isArray(rows) && rows.length > 0) {
                     const s = rows[0];
                     return {
@@ -207,26 +316,32 @@
                 }
             }
 
-            const domain = configId
-                ? [["config_id", "=", configId], ["state", "in", ["opened", "opening_control", "closing_control"]]]
-                : [["state", "in", ["opened", "opening_control", "closing_control"]]];
+            const domains = [];
+            if (configId) {
+                domains.push([["config_id", "=", configId], ["state", "in", ["opened", "opening_control", "closing_control"]]]);
+            }
+            if (uid) {
+                domains.push([["user_id", "=", uid], ["state", "in", ["opened", "opening_control", "closing_control"]]]);
+            }
+            domains.push([["state", "in", ["opened", "opening_control", "closing_control"]]]);
 
-            const list = await odooCallKw("pos.session", "search_read", [domain], {
-                fields: ["id", "name", "state", "config_id", "user_id", "cash_register_balance_start", "cash_register_total_entry_encoding", "cash_register_balance_end", "cash_register_balance_end_real"],
-                order: "id desc",
-                limit: 5
-            });
-
-            if (Array.isArray(list) && list.length > 0) {
-                const preferred = list.find(s => s.state === "opened" || s.state === "closing_control") || list[0];
-                return {
-                    sessionId: preferred.id,
-                    sessionName: preferred.name || `POS #${preferred.id}`,
-                    state: preferred.state,
-                    configId: Array.isArray(preferred.config_id) ? preferred.config_id[0] : configId,
-                    cashierName: Array.isArray(preferred.user_id) ? preferred.user_id[1] : null,
-                    sessionRow: preferred
-                };
+            for (const domain of domains) {
+                const list = await odooCallKw("pos.session", "search_read", [domain], {
+                    fields: sessionFields,
+                    order: "id desc",
+                    limit: 5
+                });
+                if (Array.isArray(list) && list.length > 0) {
+                    const preferred = list.find(s => s.state === "opened" || s.state === "closing_control") || list[0];
+                    return {
+                        sessionId: preferred.id,
+                        sessionName: preferred.name || `POS #${preferred.id}`,
+                        state: preferred.state,
+                        configId: Array.isArray(preferred.config_id) ? preferred.config_id[0] : configId,
+                        cashierName: Array.isArray(preferred.user_id) ? preferred.user_id[1] : null,
+                        sessionRow: preferred
+                    };
+                }
             }
         } catch (_) {}
 
@@ -259,38 +374,123 @@
     }
 
     function scrapeCashSalesFromDom() {
-        const containers = document.querySelectorAll(".close-pos-popup, .modal-dialog, .o_dialog, .popup, .o_form_view");
-        const candidates = [];
+        // 1. Check Odoo backend pos.session form fields first
+        const backendTotalEl = document.querySelector("[name='cash_register_total_entry_encoding'] span, [name='cash_register_total_entry_encoding'] input, [name='cash_register_total_entry_encoding']");
+        if (backendTotalEl) {
+            const val = parseNumericValue(backendTotalEl.value !== undefined ? backendTotalEl.value : backendTotalEl.innerText);
+            if (val !== null) {
+                return { cashSales: val, method: "dom-backend-field", detail: "تم السحب من حقل صندوق الجلسة بالصفحة" };
+            }
+        }
 
-        const scanRows = (root) => {
-            const rows = root.querySelectorAll("tr, .payment-methods-overview > div, .cash-overview > div, .o_group .o_row, .d-flex");
-            rows.forEach(row => {
-                const txt = (row.innerText || row.textContent || "").trim();
-                if (!txt || txt.length > 260) return;
-                const lower = txt.toLowerCase();
-                const isCashLabel = /(^|\b)(cash|cash payments|نقدي|كاش|النقدية|مبيعات الكاش|المقبوضات النقدية)(\b|$)/i.test(lower);
-                const isExclude = /(expected|opening|difference|closing|count|افتتاحي|الفرق|المتوقع|الإغلاق)/i.test(lower);
-                if (isCashLabel && !isExclude) {
-                    const num = parseNumericValue(txt);
-                    if (num !== null) candidates.push({ value: num, label: txt });
+        // 2. Parse Closing POS popup / table with header-aware column mapping
+        const containers = document.querySelectorAll(".close-pos-popup, .modal-dialog, .o_dialog, .popup, .o_form_view");
+        const roots = containers.length > 0 ? Array.from(containers) : [document.body];
+
+        for (const root of roots) {
+            const tables = root.querySelectorAll("table");
+            for (const table of tables) {
+                const headers = Array.from(table.querySelectorAll("thead th, tr:first-child th")).map(th => (th.innerText || "").toLowerCase().trim());
+                const payColIdx = headers.findIndex(h => /(payment|payments|المدفوعات|المبيعات|المحصل|cash)/i.test(h) && !/method|طريقة/i.test(h));
+                const expColIdx = headers.findIndex(h => /(expected|المتوقع)/i.test(h));
+                const openColIdx = headers.findIndex(h => /(opening|الافتتاحي|البداية)/i.test(h));
+
+                const rows = table.querySelectorAll("tbody tr, tr");
+                for (const row of rows) {
+                    const cells = Array.from(row.querySelectorAll("td, th"));
+                    if (cells.length < 2) continue;
+                    const firstText = (cells[0].innerText || "").toLowerCase().trim();
+                    if (!/(cash|نقدي|كاش|النقدية)/i.test(firstText)) continue;
+
+                    if (payColIdx >= 0 && cells[payColIdx]) {
+                        const v = parseNumericValue(cells[payColIdx].innerText);
+                        if (v !== null) return { cashSales: v, method: "dom-table", detail: "تم السحب من جدول الإغلاق (المدفوعات النقدية)" };
+                    }
+                    if (expColIdx >= 0 && cells[expColIdx]) {
+                        const expV = parseNumericValue(cells[expColIdx].innerText);
+                        const openV = (openColIdx >= 0 && cells[openColIdx]) ? (parseNumericValue(cells[openColIdx].innerText) || 0) : 0;
+                        if (expV !== null) {
+                            return { cashSales: Math.max(0, expV - openV), method: "dom-table", detail: "تم الاحتساب من المتوقع مطروحاً منه الافتتاحي" };
+                        }
+                    }
+                    // Fallback: second cell in Cash row
+                    const secondVal = parseNumericValue(cells[1].innerText);
+                    if (secondVal !== null) {
+                        return { cashSales: secondVal, method: "dom-table", detail: "تم السحب من صف الكاش بجدول الإغلاق" };
+                    }
+                }
+            }
+
+            // 3. Div-based payment-methods-overview (Odoo 16/17 OWL)
+            const flexRows = root.querySelectorAll(".payment-methods-overview > div, .cash-overview > div, .d-flex, .o_row");
+            for (const r of flexRows) {
+                const txt = (r.innerText || "").trim();
+                if (!txt || txt.length > 220) continue;
+                if (/^(cash|نقدي|كاش|النقدية)\b/i.test(txt) || /(cash\s*payments|مبيعات الكاش)/i.test(txt)) {
+                    const v = parseNumericValue(txt);
+                    if (v !== null) return { cashSales: v, method: "dom-overview", detail: "تم السحب من ملخص طرق الدفع بالشاشة" };
+                }
+            }
+        }
+
+        return null;
+    }
+
+    async function extractSessionPaymentsBreakdown(sessionId) {
+        if (!sessionId) return { methods: [], cashTotal: null };
+        try {
+            const methods = await odooCallKw("pos.payment.method", "search_read", [[]], {
+                fields: ["id", "name", "is_cash_count"]
+            });
+            const methodMap = new Map();
+            if (Array.isArray(methods)) {
+                methods.forEach(m => methodMap.set(m.id, {
+                    id: m.id,
+                    name: m.name || `Method #${m.id}`,
+                    isCash: Boolean(m.is_cash_count) || /\b(cash|نقدي|كاش|نقدية)\b/i.test(m.name || ""),
+                    total: 0,
+                    count: 0
+                }));
+            }
+
+            const payments = await odooCallKw("pos.payment", "search_read", [
+                [["session_id", "=", sessionId]]
+            ], { fields: ["amount", "payment_method_id"] });
+
+            if (!Array.isArray(payments)) return { methods: [], cashTotal: null };
+
+            let cashTotal = 0;
+            let hasCashMethod = false;
+            payments.forEach(p => {
+                const mid = Array.isArray(p.payment_method_id) ? p.payment_method_id[0] : p.payment_method_id;
+                const mName = Array.isArray(p.payment_method_id) ? p.payment_method_id[1] : `طريقة #${mid}`;
+                const amt = Number(p.amount) || 0;
+                if (!methodMap.has(mid)) {
+                    methodMap.set(mid, {
+                        id: mid,
+                        name: mName,
+                        isCash: /\b(cash|نقدي|كاش|نقدية)\b/i.test(mName || ""),
+                        total: 0,
+                        count: 0
+                    });
+                }
+                const entry = methodMap.get(mid);
+                entry.total += amt;
+                entry.count += 1;
+                if (entry.isCash) {
+                    hasCashMethod = true;
+                    cashTotal += amt;
                 }
             });
-        };
 
-        if (containers.length > 0) {
-            containers.forEach(scanRows);
-        } else {
-            scanRows(document.body);
-        }
-
-        if (candidates.length > 0) {
+            const activeMethods = Array.from(methodMap.values()).filter(m => m.count > 0 || m.isCash);
             return {
-                cashSales: candidates[0].value,
-                method: "dom-scrape",
-                detail: candidates[0].label
+                methods: activeMethods,
+                cashTotal: (hasCashMethod || payments.length === 0) ? cashTotal : null
             };
+        } catch (_) {
+            return { methods: [], cashTotal: null };
         }
-        return null;
     }
 
     async function extractJulebCashSales() {
@@ -298,51 +498,46 @@
         let cashSales = null;
         let extractionMethod = "manual";
         let detail = "";
+        let paymentBreakdown = [];
 
         if (info.sessionId) {
-            try {
-                const ctrl = await odooCallKw("pos.session", "get_closing_control_data", [[info.sessionId]], {});
-                if (ctrl && typeof ctrl === "object") {
-                    const dcd = ctrl.default_cash_details;
-                    if (dcd && typeof dcd === "object") {
-                        if (typeof dcd.payment_amount === "number") {
-                            cashSales = dcd.payment_amount;
-                            extractionMethod = "odoo-closing-rpc";
-                            detail = "تم السحب تلقائياً من get_closing_control_data";
-                        } else if (typeof dcd.amount === "number" && typeof dcd.opening === "number") {
-                            cashSales = Math.max(0, dcd.amount - dcd.opening);
-                            extractionMethod = "odoo-closing-rpc";
-                            detail = "تم الاحتساب من صافي الصندوق المتوقع";
-                        }
-                    }
-                    if (cashSales === null && Array.isArray(ctrl.other_payment_methods)) {
-                        const cashMethod = ctrl.other_payment_methods.find(m => /cash|نقد|كاش/i.test(m.name || ""));
-                        if (cashMethod && typeof cashMethod.amount === "number") {
-                            cashSales = cashMethod.amount;
-                            extractionMethod = "odoo-closing-rpc";
-                            detail = `تم السحب من طريقة الدفع: ${cashMethod.name}`;
-                        }
+            const [ctrlRes, payRes] = await Promise.allSettled([
+                odooCallKw("pos.session", "get_closing_control_data", [[info.sessionId]], {}),
+                extractSessionPaymentsBreakdown(info.sessionId)
+            ]);
+
+            if (payRes.status === "fulfilled" && payRes.value) {
+                paymentBreakdown = payRes.value.methods || [];
+            }
+
+            if (ctrlRes.status === "fulfilled" && ctrlRes.value && typeof ctrlRes.value === "object") {
+                const ctrl = ctrlRes.value;
+                const dcd = ctrl.default_cash_details;
+                if (dcd && typeof dcd === "object") {
+                    if (typeof dcd.payment_amount === "number") {
+                        cashSales = dcd.payment_amount;
+                        extractionMethod = "odoo-closing-rpc";
+                        detail = "تم السحب تلقائياً من بيانات إغلاق الجلسة";
+                    } else if (typeof dcd.amount === "number" && typeof dcd.opening === "number") {
+                        cashSales = Math.max(0, dcd.amount - dcd.opening);
+                        extractionMethod = "odoo-closing-rpc";
+                        detail = "تم الاحتساب تلقائياً من صافي الصندوق المتوقع";
                     }
                 }
-            } catch (_) {}
-
-            if (cashSales === null) {
-                try {
-                    const methods = await odooCallKw("pos.payment.method", "search_read", [[["is_cash_count", "=", true]]], {
-                        fields: ["id", "name"]
-                    });
-                    const cashMethodIds = Array.isArray(methods) ? methods.map(m => m.id) : [];
-                    if (cashMethodIds.length > 0) {
-                        const payments = await odooCallKw("pos.payment", "search_read", [
-                            [["session_id", "=", info.sessionId], ["payment_method_id", "in", cashMethodIds]]
-                        ], { fields: ["amount"] });
-                        if (Array.isArray(payments)) {
-                            cashSales = payments.reduce((sum, p) => sum + (Number(p.amount) || 0), 0);
-                            extractionMethod = "odoo-payments-rpc";
-                            detail = `تم تجميع ${payments.length} عملية دفع كاش من الجلسة`;
-                        }
+                if (cashSales === null && Array.isArray(ctrl.other_payment_methods)) {
+                    const cashMethod = ctrl.other_payment_methods.find(m => /cash|نقد|كاش/i.test(m.name || ""));
+                    if (cashMethod && typeof cashMethod.amount === "number") {
+                        cashSales = cashMethod.amount;
+                        extractionMethod = "odoo-closing-rpc";
+                        detail = `تم السحب من طريقة الدفع: ${cashMethod.name}`;
                     }
-                } catch (_) {}
+                }
+            }
+
+            if (cashSales === null && payRes.status === "fulfilled" && payRes.value && payRes.value.cashTotal !== null) {
+                cashSales = payRes.value.cashTotal;
+                extractionMethod = "odoo-payments-rpc";
+                detail = "تم تجميع مبيعات الكاش من مدفوعات الجلسة";
             }
 
             if (cashSales === null && info.sessionRow) {
@@ -364,7 +559,7 @@
             if (scraped) {
                 cashSales = scraped.cashSales;
                 extractionMethod = scraped.method;
-                detail = "تم السحب من شاشة إغلاق الجلسة في جوليب";
+                detail = scraped.detail;
             }
         }
 
@@ -372,7 +567,8 @@
             sessionInfo: info,
             cashSales,
             extractionMethod,
-            detail
+            detail,
+            paymentBreakdown
         };
     }
 
@@ -397,7 +593,7 @@
     function clampToolbarPosition(el) {
         if (!el || toolbarState.left === null || toolbarState.top === null) return;
         const rect = el.getBoundingClientRect();
-        const w = rect.width || 320;
+        const w = rect.width || 360;
         const h = rect.height || 40;
         const maxLeft = Math.max(8, window.innerWidth - w - 8);
         const maxTop = Math.max(8, window.innerHeight - h - 8);
@@ -450,14 +646,20 @@
 
         const dotClass = cachedToolbarContext.serverOnline ? "online" : "offline";
         const printDot = cachedToolbarContext.printerOnline ? "🖨️✓" : "🖨️✕";
+        const upd = cachedToolbarContext.updateInfo;
+        const updBtnHtml = (upd && upd.updateAvailable)
+            ? `<button type="button" class="pfs-pos-btn-mini warn" id="pfsBtnServerUpd" title="يتوفر تحديث جديد للسيرفر الموحّد (v${escapeHtml(upd.latestVersion)})">🔄 تحديث السيرفر</button>`
+            : "";
 
         toolbar.innerHTML = `
             <span class="pfs-drag-handle" id="pfsDragHandle" title="${toolbarState.pinned ? "مثبّت (اضغط 📌 لفك التثبيت)" : "اسحب لتحريك الشريط"}">⠿</span>
             <span class="pfs-pill-dot ${dotClass}" title="حالة السيرفر الموحّد (${cachedToolbarContext.serverOnline ? "متصل" : "غير متصل"}) | الطابعة: ${printDot}"></span>
             <button type="button" class="pfs-pos-btn-mini accent" id="pfsBtnLabels" title="طباعة ملصقات الأدوية بالباركود / GTIN">🏷️ ملصقات</button>
+            <button type="button" class="pfs-pos-btn-mini accent" id="pfsBtnPayments" title="ملخص طرق الدفع والمبيعات حسب المستخدم اليوم">💳 المبيعات</button>
             <button type="button" class="pfs-pos-btn-mini" id="pfsBtnOpenCash" title="عدّ الكاش الافتتاحي">💰 الفتح</button>
             <button type="button" class="pfs-pos-btn-mini" id="pfsBtnCloseCash" title="عدّ النقود وغلق الجلسة">🔒 الغلق</button>
             <button type="button" class="pfs-pos-btn-mini" id="pfsBtnExportExcel" title="سحب المنتجات وتصديرها إلى Excel">📊 Excel</button>
+            ${updBtnHtml}
             <button type="button" class="pfs-pos-btn-mini ${toolbarState.pinned ? "active" : ""}" id="pfsBtnPinBar" title="${toolbarState.pinned ? "فك تثبيت مكان الشريط" : "تثبيت مكان الشريط"}">${toolbarState.pinned ? "📌" : "📍"}</button>
             <button type="button" class="pfs-pos-btn-mini" id="pfsBtnHideBar" title="إخفاء الشريط (Alt+Shift+P لإظهاره)">—</button>
         `;
@@ -500,9 +702,16 @@
         dragHandle.addEventListener("pointercancel", endDrag);
 
         toolbar.querySelector("#pfsBtnLabels").addEventListener("click", () => openLabelPrinterModal());
+        toolbar.querySelector("#pfsBtnPayments").addEventListener("click", () => openDailyPaymentsModal());
         toolbar.querySelector("#pfsBtnOpenCash").addEventListener("click", () => openOpeningModal(true));
         toolbar.querySelector("#pfsBtnCloseCash").addEventListener("click", () => openClosingModal(null));
         toolbar.querySelector("#pfsBtnExportExcel").addEventListener("click", () => openProductExportModal());
+        const updBtn = toolbar.querySelector("#pfsBtnServerUpd");
+        if (updBtn) {
+            updBtn.addEventListener("click", () => {
+                window.open((upd && upd.downloadUrl) || "https://deposit-rust-three.vercel.app/downloads/Pharmacy_Local_Server.bat", "_blank");
+            });
+        }
         toolbar.querySelector("#pfsBtnPinBar").addEventListener("click", async () => {
             toolbarState.pinned = !toolbarState.pinned;
             const rect = toolbar.getBoundingClientRect();
@@ -534,7 +743,7 @@
     });
 
     // -------------------------------------------------------------
-    // BARCODE / GTIN PARSING & LABEL PRINTING
+    // BARCODE / GTIN PARSING, PASSIVE SCANNER & LABEL PRINTING
     // -------------------------------------------------------------
     function normalizeBarcodeKey(code) {
         if (!code) return "";
@@ -545,14 +754,13 @@
 
     function normalizeMedNameKey(name) {
         if (!name) return "";
-        return String(name).toLowerCase().replace(/\s+/g, " ").trim();
+        return String(name).replace(/^\[[^\]]+\]\s*/, "").toLowerCase().replace(/\s+/g, " ").trim();
     }
 
     function parseGs1OrBarcode(rawInput) {
         const clean = normalizeDigits(String(rawInput || "")).trim();
         if (!clean) return { raw: "", gtin: "", expiry: "", batch: "", serial: "" };
 
-        // Bracketed GS1 format e.g. (01)06285096000811(17)271231(10)ABC(21)123
         if (clean.includes("(01)")) {
             const mGtin = clean.match(/\(01\)(\d{14})/);
             const mExp = clean.match(/\(17\)(\d{6})/);
@@ -573,7 +781,6 @@
             };
         }
 
-        // Unbracketed GS1 starting with 01 + 14-digit GTIN
         if (/^01\d{14}/.test(clean) && clean.length >= 16) {
             const gtin = clean.slice(2, 16);
             const rest = clean.slice(16).replace(/\u001d/g, "");
@@ -622,7 +829,7 @@
         }
     }
 
-    async function lookupOdooProductByCodeOrName({ code = "", name = "" }) {
+    async function lookupOdooProductByCodeOrName({ code = "", name = "", batch = "" }) {
         const meta = await discoverProductFields();
         const selectFields = ["id", "name", "default_code", "barcode", "lst_price", ...meta.gtinFields].filter(f => meta.allKeys.has(f));
 
@@ -648,10 +855,39 @@
 
                 const rows = await odooCallKw("product.product", "search_read", [domain], { fields: selectFields, limit: 5 });
                 if (Array.isArray(rows) && rows.length > 0) return rows[0];
+
+                // Fallback 1: product.packaging barcode
+                try {
+                    const packRows = await odooCallKw("product.packaging", "search_read", [[["barcode", "in", codeArr]]], {
+                        fields: ["product_id", "barcode"],
+                        limit: 3
+                    });
+                    if (Array.isArray(packRows) && packRows.length > 0 && Array.isArray(packRows[0].product_id)) {
+                        const prodRows = await odooCallKw("product.product", "read", [[packRows[0].product_id[0]]], { fields: selectFields });
+                        if (Array.isArray(prodRows) && prodRows.length > 0) return prodRows[0];
+                    }
+                } catch (_) {}
+
+                // Fallback 2: GS1 batch/lot lookup
+                if (batch) {
+                    for (const lotModel of ["stock.lot", "stock.production.lot"]) {
+                        try {
+                            const lotRows = await odooCallKw(lotModel, "search_read", [[["name", "=", batch]]], {
+                                fields: ["product_id"],
+                                limit: 2
+                            });
+                            if (Array.isArray(lotRows) && lotRows.length > 0 && Array.isArray(lotRows[0].product_id)) {
+                                const prodRows = await odooCallKw("product.product", "read", [[lotRows[0].product_id[0]]], { fields: selectFields });
+                                if (Array.isArray(prodRows) && prodRows.length > 0) return prodRows[0];
+                            }
+                        } catch (_) {}
+                    }
+                }
             }
 
             if (name && name.trim()) {
-                const rows = await odooCallKw("product.product", "search_read", [[["name", "ilike", name.trim()]]], { fields: selectFields, limit: 5 });
+                const cleanName = name.replace(/^\[[^\]]+\]\s*/, "").trim();
+                const rows = await odooCallKw("product.product", "search_read", [[["name", "ilike", cleanName]]], { fields: selectFields, limit: 5 });
                 if (Array.isArray(rows) && rows.length > 0) return rows[0];
             }
         } catch (_) {}
@@ -671,6 +907,7 @@
                 const full = (el.innerText || "").trim().split("\n")[0] || "";
                 name = full.trim();
             }
+            name = name.replace(/^\[[^\]]+\]\s*/, "").trim();
             if (!name || seenNames.has(name)) return;
             seenNames.add(name);
             const qty = qtyEl ? (parseNumericValue(qtyEl.innerText || qtyEl.textContent) || 1) : 1;
@@ -712,6 +949,55 @@
         return domItems;
     }
 
+    async function fetchLastSoldOrderItems() {
+        const branch = await resolvePosBranchContext();
+        const domain = [["state", "in", ["paid", "done", "invoiced"]]];
+        if (branch && branch.configId) domain.push(["config_id", "=", branch.configId]);
+
+        const orders = await odooCallKw("pos.order", "search_read", [domain], {
+            fields: ["id", "name", "pos_reference", "lines"],
+            order: "id desc",
+            limit: 1
+        });
+        if (!Array.isArray(orders) || orders.length === 0 || !Array.isArray(orders[0].lines) || orders[0].lines.length === 0) {
+            return [];
+        }
+
+        const lines = await odooCallKw("pos.order.line", "read", [orders[0].lines], {
+            fields: ["product_id", "full_product_name", "qty"]
+        });
+        if (!Array.isArray(lines) || lines.length === 0) return [];
+
+        const prodIds = lines.map(l => Array.isArray(l.product_id) ? l.product_id[0] : null).filter(Boolean);
+        const meta = await discoverProductFields();
+        const selectFields = ["id", "name", "default_code", "barcode", "lst_price", ...meta.gtinFields].filter(f => meta.allKeys.has(f));
+        const prodMap = new Map();
+        if (prodIds.length > 0) {
+            const prods = await odooCallKw("product.product", "read", [prodIds], { fields: selectFields });
+            if (Array.isArray(prods)) prods.forEach(p => prodMap.set(p.id, p));
+        }
+
+        return lines.map(l => {
+            const pid = Array.isArray(l.product_id) ? l.product_id[0] : null;
+            const prod = pid ? prodMap.get(pid) : null;
+            let gtin = "";
+            if (prod) {
+                for (const gf of meta.gtinFields) {
+                    if (prod[gf]) { gtin = String(prod[gf]); break; }
+                }
+                if (!gtin && prod.barcode) gtin = prod.barcode;
+            }
+            return {
+                productId: pid,
+                name: (prod && prod.name) || l.full_product_name || "صنف",
+                barcode: (prod && prod.barcode) || "",
+                gtin,
+                default_code: (prod && prod.default_code) || "",
+                qty: Number(l.qty) || 1
+            };
+        });
+    }
+
     function findPinnedRecipe(item, labelData) {
         const pinnedList = (labelData && Array.isArray(labelData.pinnedRecipes)) ? labelData.pinnedRecipes : [];
         const customMeds = (labelData && Array.isArray(labelData.customMedicines)) ? labelData.customMedicines : [];
@@ -719,15 +1005,11 @@
         const itemCodeKeys = [item.gtin, item.barcode, item.default_code].map(normalizeBarcodeKey).filter(Boolean);
         const itemNameKey = normalizeMedNameKey(item.name || item.medicineName);
 
-        // 1. Direct barcode/GTIN match on pinnedRecipes
         for (const rec of pinnedList) {
             const recKeys = [rec.gtin, rec.barcode].map(normalizeBarcodeKey).filter(Boolean);
-            if (itemCodeKeys.some(k => recKeys.includes(k))) {
-                return rec;
-            }
+            if (itemCodeKeys.some(k => recKeys.includes(k))) return rec;
         }
 
-        // 2. Map GTIN -> medicine name via customMedicines then match pinnedRecipes
         let mappedMedNameKey = "";
         if (itemCodeKeys.length > 0) {
             const medMatch = customMeds.find(m => itemCodeKeys.includes(normalizeBarcodeKey(m.gtin || m.barcode)));
@@ -736,7 +1018,6 @@
             }
         }
 
-        // 3. Name match on pinnedRecipes
         for (const rec of pinnedList) {
             const recNameKey = normalizeMedNameKey(rec.medicineName);
             if (!recNameKey) continue;
@@ -744,7 +1025,6 @@
                 return rec;
             }
         }
-
         return null;
     }
 
@@ -799,7 +1079,6 @@
         const contentW = pxW - padX * 2;
         let y = Math.round(pxH * 0.06);
 
-        // Header: Pharmacy + Rx Badge
         const pharmName = labelSettings.pharmacyName || "صيدلية الشفاء الحديثة";
         const pharmBranch = labelSettings.pharmacyBranch || "";
 
@@ -820,11 +1099,9 @@
             y += Math.round(pxH * 0.065);
         }
 
-        // Divider
         ctx.fillRect(padX, y, contentW, 3);
         y += Math.round(pxH * 0.045);
 
-        // Patient Name if provided
         if (labelRecord.patientName && labelRecord.patientName.trim()) {
             ctx.textAlign = "right";
             ctx.font = `bold ${Math.round(pxH * 0.058)}px "Cairo", Tahoma, Arial`;
@@ -832,7 +1109,6 @@
             y += Math.round(pxH * 0.075);
         }
 
-        // Medicine Name
         ctx.textAlign = "left";
         ctx.direction = "ltr";
         ctx.font = `bold ${Math.round(pxH * 0.082)}px Arial, Tahoma`;
@@ -845,7 +1121,6 @@
         ctx.fillRect(padX, y + 4, contentW, 2);
         y += Math.round(pxH * 0.055);
 
-        // Dosage Instructions (Main Highlight)
         ctx.textAlign = "right";
         ctx.direction = "rtl";
         ctx.font = `800 ${Math.round(pxH * 0.088)}px "Cairo", "Tajawal", Tahoma, Arial`;
@@ -855,7 +1130,6 @@
             y += Math.round(pxH * 0.095);
         });
 
-        // Pictogram Timing Badges
         const p = labelRecord.pictograms || {};
         const times = [];
         if (p.morning) times.push("الصباح");
@@ -868,7 +1142,6 @@
             y += Math.round(pxH * 0.075);
         }
 
-        // Warnings
         const warns = Array.isArray(labelRecord.warnings) && labelRecord.warnings.length > 0
             ? labelRecord.warnings.join(" | ")
             : "يحفظ بعيداً عن متناول الأطفال";
@@ -879,7 +1152,6 @@
             y += Math.round(pxH * 0.06);
         });
 
-        // Footer: Dates + GTIN
         const footerY = pxH - Math.round(pxH * 0.045);
         ctx.fillRect(padX, footerY - Math.round(pxH * 0.065), contentW, 2);
         ctx.textAlign = "right";
@@ -895,7 +1167,6 @@
             ctx.fillText(String(labelRecord.gtin || labelRecord.barcode), padX, footerY);
         }
 
-        // Pure 1-bit monochrome threshold (white -> transparent alpha=0, black -> alpha=255)
         const imgData = ctx.getImageData(0, 0, pxW, pxH);
         const px = imgData.data;
         for (let i = 0; i < px.length; i += 4) {
@@ -923,6 +1194,158 @@
         });
     }
 
+    function recordRecentScannedItem(item) {
+        if (!item) return;
+        const k = normalizeBarcodeKey(item.gtin || item.barcode) || normalizeMedNameKey(item.name);
+        recentScannedItems = recentScannedItems.filter(it =>
+            (normalizeBarcodeKey(it.gtin || it.barcode) || normalizeMedNameKey(it.name)) !== k
+        );
+        recentScannedItems.unshift(item);
+        if (recentScannedItems.length > 15) recentScannedItems.pop();
+    }
+
+    function showScanBanner(item, pinned, labelData, labelSettings) {
+        const old = document.getElementById("pfs-scan-banner");
+        if (old) old.remove();
+
+        const banner = document.createElement("div");
+        banner.id = "pfs-scan-banner";
+        banner.innerHTML = `
+            <div style="flex:1;min-width:190px;">
+                <div style="font-size:13px;font-weight:800;color:${pinned ? "#6ee7b7" : "#fcd34d"};">
+                    ${pinned ? "📌 صنف مثبّت:" : "💊 صنف جديد (غير مثبّت):"} ${escapeHtml(item.name)}
+                </div>
+                <div style="font-size:11.5px;color:#94a3b8;direction:ltr;text-align:right;">
+                    ${escapeHtml(item.gtin || item.barcode || "")}${pinned && pinned.instructions ? ` — ${escapeHtml(pinned.instructions)}` : ""}
+                </div>
+            </div>
+            <div style="display:flex;gap:6px;align-items:center;">
+                ${pinned
+                    ? `<button type="button" class="pfs-pos-btn-mini active" id="pfsScanBannerPrint">🖨️ طباعة مباشرة</button>`
+                    : `<button type="button" class="pfs-pos-btn-mini accent" id="pfsScanBannerDose">📝 اختيار الجرعة</button>`}
+                <button type="button" class="pfs-pos-btn-mini" id="pfsScanBannerClose">✕</button>
+            </div>
+        `;
+
+        document.body.appendChild(banner);
+        const timer = setTimeout(() => { if (banner.parentNode) banner.remove(); }, 12000);
+
+        banner.querySelector("#pfsScanBannerClose").addEventListener("click", () => {
+            clearTimeout(timer);
+            banner.remove();
+        });
+
+        const printBtn = banner.querySelector("#pfsScanBannerPrint");
+        if (printBtn && pinned) {
+            printBtn.addEventListener("click", async () => {
+                clearTimeout(timer);
+                const res = await printLabelRecords([{
+                    ...pinned,
+                    gtin: item.gtin || pinned.gtin,
+                    barcode: item.barcode || pinned.barcode,
+                    expiryDate: item.expiry || pinned.expiryDate
+                }], labelSettings);
+                if (res && res.ok) {
+                    showToast(`🖨️ تمت طباعة (${item.name}) مباشرة`);
+                    banner.remove();
+                } else {
+                    showToast(`فشلت الطباعة: ${(res && res.error) || ""}`, true);
+                }
+            });
+        }
+
+        const doseBtn = banner.querySelector("#pfsScanBannerDose");
+        if (doseBtn) {
+            doseBtn.addEventListener("click", () => {
+                clearTimeout(timer);
+                banner.remove();
+                openLabelPrinterModal(item.gtin || item.barcode || item.raw || item.name);
+            });
+        }
+    }
+
+    async function handlePassiveBarcodeOrGtinScan(rawCode) {
+        if (!rawCode || isLoginPage()) return;
+        const parsed = parseGs1OrBarcode(rawCode);
+        const code = parsed.gtin || parsed.raw;
+        if (!code || code.length < 6) return;
+
+        const [labelRes, odooProd] = await Promise.all([
+            sendBgMessage("GET_LABEL_DATA"),
+            lookupOdooProductByCodeOrName({ code, batch: parsed.batch })
+        ]);
+        const labelData = (labelRes && labelRes.data) || { pinnedRecipes: [], customMedicines: [], settings: {} };
+        const labelSettings = labelData.settings || {};
+        const codeKey = normalizeBarcodeKey(code);
+        const customMed = (labelData.customMedicines || []).find(m => normalizeBarcodeKey(m.gtin || m.barcode) === codeKey);
+
+        const item = {
+            raw: rawCode,
+            productId: odooProd ? odooProd.id : null,
+            name: (odooProd && odooProd.name) || (customMed && (customMed.nameEn || customMed.nameAr)) || `صنف باركود ${code}`,
+            barcode: (odooProd && odooProd.barcode) || code,
+            gtin: code,
+            default_code: (odooProd && odooProd.default_code) || "",
+            expiry: parsed.expiry || "",
+            qty: 1
+        };
+        recordRecentScannedItem(item);
+
+        // If the Label Modal is currently open, route directly into it
+        if (currentModalType === "labels") {
+            const scanInput = document.getElementById("pfsLabelScanInput");
+            if (scanInput) {
+                scanInput.value = rawCode;
+                scanInput.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+                return;
+            }
+        }
+
+        if (currentModalType) return;
+
+        const pinned = findPinnedRecipe(item, labelData);
+        showScanBanner(item, pinned, labelData, labelSettings);
+    }
+
+    // Global passive barcode scanner listener (never blocks Juleb input!)
+    function setupPassiveBarcodeListener() {
+        let scanBuf = "";
+        let lastKeyAt = 0;
+
+        document.addEventListener("keydown", (e) => {
+            if (e.ctrlKey || e.altKey || e.metaKey) return;
+            const target = e.target;
+            if (target && typeof target.closest === "function" && target.closest("#pfs-pos-overlay")) return;
+
+            const now = Date.now();
+            if (e.key === "Enter" || e.key === "Tab") {
+                const candidate = scanBuf.trim();
+                scanBuf = "";
+                if (candidate.length >= 8 && (/\(01\)|^01\d{14}/.test(candidate) || /^\d{8,18}$/.test(candidate.replace(/\s+/g, "")))) {
+                    handlePassiveBarcodeOrGtinScan(candidate);
+                    return;
+                }
+                // Also support typing a barcode in Juleb's product search box + Enter
+                if (target && target.tagName === "INPUT" && target.type !== "password") {
+                    const val = (target.value || "").trim();
+                    if (val.length >= 8 && (/\(01\)|^01\d{14}/.test(val) || /^\d{8,18}$/.test(normalizeDigits(val)))) {
+                        handlePassiveBarcodeOrGtinScan(val);
+                    }
+                }
+                return;
+            }
+
+            if (e.key && e.key.length === 1) {
+                if (now - lastKeyAt > 90) {
+                    scanBuf = e.key;
+                } else {
+                    scanBuf += e.key;
+                }
+                lastKeyAt = now;
+            }
+        }, true);
+    }
+
     async function openLabelPrinterModal(preScannedCode = "") {
         closeActiveModal();
         currentModalType = "labels";
@@ -934,6 +1357,14 @@
 
         const labelData = (labelRes && labelRes.data) || { pinnedRecipes: [], customMedicines: [], settings: {} };
         const labelSettings = labelData.settings || {};
+
+        // Merge POS cart items + recent passive scans
+        const mergedItems = [...cartItems];
+        recentScannedItems.forEach(sc => {
+            const scKey = normalizeBarcodeKey(sc.gtin || sc.barcode) || normalizeMedNameKey(sc.name);
+            const exists = mergedItems.some(it => (normalizeBarcodeKey(it.gtin || it.barcode) || normalizeMedNameKey(it.name)) === scKey);
+            if (!exists) mergedItems.push(sc);
+        });
 
         const overlay = document.createElement("div");
         overlay.id = "pfs-pos-overlay";
@@ -952,7 +1383,8 @@
                         ${labelRes && labelRes.printerOnline ? `🖨️ الطابعة متصلة: ${escapeHtml(labelRes.activePrinter || "جاهزة")}` : "🔴 خادم الطباعة (9123) غير متصل"}
                     </span>
                     <span class="pfs-pos-badge ok">📌 الوصفات المثبتة المتزامنة: ${(labelData.pinnedRecipes || []).length}</span>
-                    <button type="button" class="pfs-pos-btn-mini" id="pfsOpenLabelSiteBtn">🌐 فتح موقع الملصقات</button>
+                    <button type="button" class="pfs-pos-btn-mini accent" id="pfsFetchLastOrderBtn">🧾 سحب أصناف آخر فاتورة مباعة</button>
+                    <button type="button" class="pfs-pos-btn-mini" id="pfsOpenLabelSiteBtn">🌐 موقع الملصقات</button>
                 </div>
 
                 <div class="pfs-scan-bar">
@@ -993,7 +1425,7 @@
         const errBox = overlay.querySelector("#pfsLabelErrorBox");
         const autoPrintChk = overlay.querySelector("#pfsAutoPrintPinnedChk");
 
-        let currentItems = [...cartItems];
+        let currentItems = [...mergedItems];
 
         const showErr = (msg) => {
             errBox.textContent = msg;
@@ -1173,7 +1605,7 @@
 
         const renderItems = () => {
             if (currentItems.length === 0) {
-                listEl.innerHTML = `<div class="pfs-pos-stat" style="text-align:center;color:#94a3b8;">لا توجد أصناف في سلة نقطة البيع حالياً — امسح الباركود أو GTIN بالأعلى للطباعة مباشرة.</div>`;
+                listEl.innerHTML = `<div class="pfs-pos-stat" style="text-align:center;color:#94a3b8;">لا توجد أصناف بالسلة حالياً — امسح الباركود بالأعلى أو اضغط «سحب أصناف آخر فاتورة مباعة».</div>`;
                 return;
             }
             listEl.innerHTML = "";
@@ -1218,14 +1650,10 @@
                 }
 
                 const editBtn = row.querySelector(".pfs-btn-edit-dose");
-                if (editBtn) {
-                    editBtn.addEventListener("click", () => openDosageEditor(item, pinned));
-                }
+                if (editBtn) editBtn.addEventListener("click", () => openDosageEditor(item, pinned));
 
                 const pickBtn = row.querySelector(".pfs-btn-pick-dose");
-                if (pickBtn) {
-                    pickBtn.addEventListener("click", () => openDosageEditor(item, null));
-                }
+                if (pickBtn) pickBtn.addEventListener("click", () => openDosageEditor(item, null));
 
                 listEl.appendChild(row);
             });
@@ -1242,7 +1670,7 @@
             );
 
             if (!matchedItem) {
-                const odooProd = await lookupOdooProductByCodeOrName({ code: parsed.gtin || parsed.raw });
+                const odooProd = await lookupOdooProductByCodeOrName({ code: parsed.gtin || parsed.raw, batch: parsed.batch });
                 const customMed = (labelData.customMedicines || []).find(m => normalizeBarcodeKey(m.gtin || m.barcode) === codeKey);
                 matchedItem = {
                     name: (odooProd && odooProd.name) || (customMed && (customMed.nameEn || customMed.nameAr)) || `صنف باركود ${parsed.gtin || parsed.raw}`,
@@ -1253,6 +1681,7 @@
                     qty: 1
                 };
                 currentItems.unshift(matchedItem);
+                recordRecentScannedItem(matchedItem);
                 renderItems();
             } else if (parsed.expiry) {
                 matchedItem.expiry = parsed.expiry;
@@ -1288,6 +1717,28 @@
             window.open(labelRes.labelAppUrl || "https://label.ahesolu.com", "_blank");
         });
 
+        overlay.querySelector("#pfsFetchLastOrderBtn").addEventListener("click", async () => {
+            showErr("");
+            const btn = overlay.querySelector("#pfsFetchLastOrderBtn");
+            btn.disabled = true;
+            btn.textContent = "جاري السحب...";
+            try {
+                const items = await fetchLastSoldOrderItems();
+                if (items.length === 0) {
+                    showErr("لم يتم العثور على أصناف في آخر فاتورة مباعة.");
+                } else {
+                    currentItems = items;
+                    renderItems();
+                    showToast(`🧾 تم سحب ${items.length} صنف من آخر فاتورة مباعة`);
+                }
+            } catch (err) {
+                showErr(`تعذّر سحب آخر فاتورة: ${err.message}`);
+            } finally {
+                btn.disabled = false;
+                btn.textContent = "🧾 سحب أصناف آخر فاتورة مباعة";
+            }
+        });
+
         overlay.querySelector("#pfsLabelScanBtn").addEventListener("click", () => handleScanLookup(scanInput.value));
         scanInput.addEventListener("keydown", (e) => {
             if (e.key === "Enter") {
@@ -1312,7 +1763,7 @@
                 }
             });
             if (pinnedRecords.length === 0) {
-                showErr("لا توجد أصناف مثبّتة في السلة الحالية. اختر الجرعة للأصناف غير المثبّتة أولاً.");
+                showErr("لا توجد أصناف مثبّتة في القائمة الحالية. اختر الجرعة للأصناف غير المثبّتة أولاً.");
                 return;
             }
             const res = await printLabelRecords(pinnedRecords, labelSettings);
@@ -1329,7 +1780,7 @@
     }
 
     // -------------------------------------------------------------
-    // JULEB PRODUCT EXTRACTOR & EXCEL EXPORT
+    // EXCEL / CSV HELPERS & JULEB PRODUCT EXTRACTOR (FIXED STOCK)
     // -------------------------------------------------------------
     function xmlEscape(val) {
         return String(val === null || val === undefined ? "" : val)
@@ -1340,25 +1791,15 @@
             .replace(/'/g, "&apos;");
     }
 
-    function downloadExcelSpreadsheetXml(rows, filename) {
-        const headers = ["م", "اسم الصنف", "رقم الصنف", "الباركود", "GTIN", "الكمية المتاحة", "سعر البيع", "سعر الشراء"];
-        const xmlRows = [];
-
-        xmlRows.push(`<Row>${headers.map(h => `<Cell ss:StyleID="hdr"><Data ss:Type="String">${xmlEscape(h)}</Data></Cell>`).join("")}</Row>`);
-
-        rows.forEach((r, idx) => {
-            const cells = [
-                { type: "Number", val: idx + 1 },
-                { type: "String", val: r.name || "" },
-                { type: "String", val: r.default_code || "" },
-                { type: "String", val: r.barcode || "" },
-                { type: "String", val: r.gtin || "" },
-                { type: r.qty !== null && r.qty !== undefined && r.qty !== "" ? "Number" : "String", val: r.qty !== null && r.qty !== undefined ? r.qty : "" },
-                { type: r.salePrice !== null && r.salePrice !== undefined && r.salePrice !== "" ? "Number" : "String", val: r.salePrice !== null && r.salePrice !== undefined ? r.salePrice : "" },
-                { type: r.costPrice !== null && r.costPrice !== undefined && r.costPrice !== "" ? "Number" : "String", val: r.costPrice !== null && r.costPrice !== undefined ? r.costPrice : "" }
-            ];
-            xmlRows.push(`<Row>${cells.map(c => `<Cell><Data ss:Type="${c.type}">${xmlEscape(c.val)}</Data></Cell>`).join("")}</Row>`);
-        });
+    function downloadExcelSpreadsheetXml(sheets, filename) {
+        const sheetsXml = sheets.map(sheet => {
+            const xmlRows = [];
+            xmlRows.push(`<Row>${sheet.headers.map(h => `<Cell ss:StyleID="hdr"><Data ss:Type="String">${xmlEscape(h)}</Data></Cell>`).join("")}</Row>`);
+            sheet.rows.forEach(rowCells => {
+                xmlRows.push(`<Row>${rowCells.map(c => `<Cell><Data ss:Type="${c.type}">${xmlEscape(c.val)}</Data></Cell>`).join("")}</Row>`);
+            });
+            return `<Worksheet ss:Name="${xmlEscape(sheet.name)}" ss:RightToLeft="1"><Table>${xmlRows.join("")}</Table></Worksheet>`;
+        }).join("\n");
 
         const xml = `<?xml version="1.0" encoding="UTF-8"?>
 <?mso-application progid="Excel.Sheet"?>
@@ -1370,11 +1811,7 @@
    <Interior ss:Color="#059669" ss:Pattern="Solid"/>
   </Style>
  </Styles>
- <Worksheet ss:Name="Juleb_Products" ss:RightToLeft="1">
-  <Table>
-   ${xmlRows.join("\n   ")}
-  </Table>
- </Worksheet>
+ ${sheetsXml}
 </Workbook>`;
 
         const blob = new Blob([xml], { type: "application/vnd.ms-excel;charset=utf-8" });
@@ -1388,22 +1825,10 @@
         setTimeout(() => URL.revokeObjectURL(url), 1500);
     }
 
-    function downloadCsvFile(rows, filename) {
-        const headers = ["م", "اسم الصنف", "رقم الصنف", "الباركود", "GTIN", "الكمية المتاحة", "سعر البيع", "سعر الشراء"];
+    function downloadCsvFile(headers, rows, filename) {
         const csvEsc = (v) => `"${String(v === null || v === undefined ? "" : v).replace(/"/g, '""')}"`;
         const lines = [headers.map(csvEsc).join(",")];
-        rows.forEach((r, idx) => {
-            lines.push([
-                idx + 1,
-                r.name || "",
-                r.default_code || "",
-                r.barcode || "",
-                r.gtin || "",
-                r.qty ?? "",
-                r.salePrice ?? "",
-                r.costPrice ?? ""
-            ].map(csvEsc).join(","));
-        });
+        rows.forEach(row => lines.push(row.map(csvEsc).join(",")));
         const blob = new Blob(["\uFEFF" + lines.join("\r\n")], { type: "text/csv;charset=utf-8" });
         const url = URL.createObjectURL(blob);
         const a = document.createElement("a");
@@ -1437,10 +1862,33 @@
         return rows;
     }
 
+    async function fetchBranchStockQuantMap(locationId) {
+        if (!locationId) return null;
+        try {
+            const groups = await odooCallKw("stock.quant", "read_group", [
+                [["location_id", "child_of", locationId]],
+                ["product_id", "quantity", "available_quantity", "reserved_quantity"],
+                ["product_id"]
+            ], {});
+            if (!Array.isArray(groups)) return null;
+            const map = new Map();
+            groups.forEach(g => {
+                const pid = Array.isArray(g.product_id) ? g.product_id[0] : null;
+                if (!pid) return;
+                const qty = g.quantity !== undefined ? Number(g.quantity) : Number(g.available_quantity || 0);
+                map.set(pid, qty);
+            });
+            return map;
+        } catch (_) {
+            return null;
+        }
+    }
+
     async function openProductExportModal() {
         closeActiveModal();
         currentModalType = "export";
 
+        const branch = await resolvePosBranchContext();
         let extractedRows = [];
         let cancelRequested = false;
 
@@ -1451,17 +1899,28 @@
                 <div class="pfs-pos-header">
                     <div class="pfs-pos-title-wrap">
                         <h2 class="pfs-pos-title">📊 استخراج منتجات جوليب وتصديرها إلى Excel</h2>
-                        <p class="pfs-pos-subtitle">يسحب الاسم، رقم الصنف، الباركود، GTIN، الكمية المتاحة، سعر البيع، وسعر الشراء (حسب صلاحية الحساب)</p>
+                        <p class="pfs-pos-subtitle">يسحب الاسم، رقم الصنف، الباركود، GTIN، الكمية الدقيقة بالفرع، سعر البيع، وسعر الشراء</p>
                     </div>
                     <button type="button" class="pfs-pos-close-x" id="pfsModalDismiss" title="إغلاق">✕</button>
                 </div>
 
+                <div class="pfs-pos-badges">
+                    <span class="pfs-pos-badge ok">🏥 الفرع / المخزن: ${escapeHtml(branch.warehouseName || branch.configName || "الفرع الحالي")}</span>
+                    ${branch.locationId ? `<span class="pfs-pos-badge">الموقع: ${escapeHtml(branch.locationName || `#${branch.locationId}`)}</span>` : ""}
+                </div>
+
                 <div class="pfs-pos-baseline-box">
-                    <span style="color:#94a3b8;font-weight:700;">نطاق السحب:</span>
+                    <span style="color:#94a3b8;font-weight:700;">نطاق المنتجات:</span>
                     <label><input type="radio" name="pfsExportScope" value="pos" checked> منتجات نقطة البيع</label>
-                    <label><input type="radio" name="pfsExportScope" value="in_stock"> المتوفرة بالرصيد فقط (&gt; 0)</label>
+                    <label><input type="radio" name="pfsExportScope" value="in_stock"> المتوفرة بالرصيد (&gt; 0)</label>
                     <label><input type="radio" name="pfsExportScope" value="all"> جميع المنتجات</label>
-                    <label><input type="radio" name="pfsExportScope" value="dom"> المعروضة بالشاشة فقط</label>
+                    <label><input type="radio" name="pfsExportScope" value="dom"> المعروضة بالشاشة</label>
+                </div>
+
+                <div class="pfs-pos-baseline-box">
+                    <span style="color:#94a3b8;font-weight:700;">احتساب الكمية:</span>
+                    <label><input type="radio" name="pfsStockScope" value="branch" ${branch.locationId ? "checked" : ""}> مخزون هذا الفرع فقط</label>
+                    <label><input type="radio" name="pfsStockScope" value="company" ${!branch.locationId ? "checked" : ""}> إجمالي مخزون الشركة</label>
                 </div>
 
                 <div class="pfs-pos-actions" style="margin-bottom:10px;">
@@ -1549,6 +2008,8 @@
 
             const scopeEl = overlay.querySelector("input[name='pfsExportScope']:checked");
             const scope = scopeEl ? scopeEl.value : "pos";
+            const stockScopeEl = overlay.querySelector("input[name='pfsStockScope']:checked");
+            const stockScope = stockScopeEl ? stockScopeEl.value : "branch";
 
             if (scope === "dom") {
                 extractedRows = scrapeVisiblePosScreenProducts();
@@ -1560,10 +2021,24 @@
 
             startBtn.disabled = true;
             cancelBtn.style.display = "inline-flex";
-            statusTxt.textContent = "جاري فحص حقول المنتجات في جوليب...";
+            statusTxt.textContent = "جاري فحص حقول المنتجات ومخزون الفرع...";
 
             try {
                 const meta = await discoverProductFields();
+                const useBranchLocation = stockScope === "branch" && Boolean(branch.locationId);
+
+                let quantMap = null;
+                if (useBranchLocation) {
+                    statusTxt.textContent = "جاري سحب أرصدة المخزون الدقيقة لهذا الفرع...";
+                    quantMap = await fetchBranchStockQuantMap(branch.locationId);
+                }
+
+                const rpcContext = {};
+                if (useBranchLocation) {
+                    if (branch.warehouseId) rpcContext.warehouse = branch.warehouseId;
+                    if (branch.locationId) rpcContext.location = branch.locationId;
+                }
+
                 let costAllowed = true;
                 let fields = ["id", "name", "default_code", "barcode", "lst_price", "qty_available", ...meta.costFields, ...meta.gtinFields]
                     .filter((f, idx, arr) => meta.allKeys.has(f) && arr.indexOf(f) === idx);
@@ -1571,13 +2046,13 @@
                 let domain = [];
                 if (scope === "pos" && meta.allKeys.has("available_in_pos")) {
                     domain = [["available_in_pos", "=", true]];
-                } else if (scope === "in_stock" && meta.allKeys.has("qty_available")) {
+                } else if (scope === "in_stock" && !quantMap && meta.allKeys.has("qty_available")) {
                     domain = [["qty_available", ">", 0]];
                 }
 
                 let totalCount = 0;
                 try {
-                    totalCount = await odooCallKw("product.product", "search_count", [domain]);
+                    totalCount = await odooCallKw("product.product", "search_count", [domain], { context: rpcContext });
                 } catch (_) {}
 
                 const batchSize = 500;
@@ -1589,7 +2064,8 @@
                             fields,
                             offset,
                             limit: batchSize,
-                            order: "id asc"
+                            order: "id asc",
+                            context: rpcContext
                         });
                     } catch (err) {
                         if (costAllowed && /access|denied|standard_price|صلاحية/i.test(err.message || "")) {
@@ -1601,7 +2077,8 @@
                                 fields,
                                 offset,
                                 limit: batchSize,
-                                order: "id asc"
+                                order: "id asc",
+                                context: rpcContext
                             });
                         } else {
                             throw err;
@@ -1627,12 +2104,20 @@
                             }
                         }
 
+                        const exactQty = quantMap
+                            ? (quantMap.has(p.id) ? quantMap.get(p.id) : 0)
+                            : (p.qty_available !== undefined ? Number(p.qty_available) : "");
+
+                        if (scope === "in_stock" && (Number(exactQty) || 0) <= 0) {
+                            return;
+                        }
+
                         extractedRows.push({
                             name: p.name || "",
                             default_code: p.default_code || "",
                             barcode: p.barcode || "",
                             gtin: gtinVal,
-                            qty: p.qty_available !== undefined ? Number(p.qty_available) : "",
+                            qty: exactQty,
                             salePrice: p.lst_price !== undefined ? Number(p.lst_price) : "",
                             costPrice: costVal
                         });
@@ -1641,7 +2126,7 @@
                     offset += batch.length;
                     const pct = totalCount > 0 ? Math.min(100, Math.round((offset / totalCount) * 100)) : 100;
                     progressBar.style.width = `${pct}%`;
-                    statusTxt.textContent = `تم سحب ${extractedRows.length}${totalCount > 0 ? ` من ${totalCount}` : ""} صنف...`;
+                    statusTxt.textContent = `تم سحب ${extractedRows.length} صنف${totalCount > 0 ? ` (فحص ${Math.min(offset, totalCount)} / ${totalCount})` : ""}...`;
 
                     if (batch.length < batchSize) break;
                 }
@@ -1649,7 +2134,7 @@
                 progressBar.style.width = "100%";
                 statusTxt.textContent = cancelRequested
                     ? `تم إيقاف السحب — تم جمع ${extractedRows.length} صنف.`
-                    : `✅ اكتمل السحب بنجاح: ${extractedRows.length} صنف جاهز للتصدير.`;
+                    : `✅ اكتمل السحب بنجاح: ${extractedRows.length} صنف جاهز للتصدير (${useBranchLocation ? "أرصدة الفرع الدقيقة" : "أرصدة الشركة"}).`;
                 renderPreview(extractedRows);
             } catch (err) {
                 warnBox.textContent = `تعذّر سحب المنتجات: ${err.message}. تأكد أنك مسجّل دخول في جوليب.`;
@@ -1663,19 +2148,315 @@
 
         xlsBtn.addEventListener("click", () => {
             if (!extractedRows.length) return;
-            downloadExcelSpreadsheetXml(extractedRows, `Juleb_Products_${getLocalDateStr()}.xls`);
+            const headers = ["م", "اسم الصنف", "رقم الصنف", "الباركود", "GTIN", "الكمية المتاحة", "سعر البيع", "سعر الشراء"];
+            const sheetRows = extractedRows.map((r, idx) => [
+                { type: "Number", val: idx + 1 },
+                { type: "String", val: r.name || "" },
+                { type: "String", val: r.default_code || "" },
+                { type: "String", val: r.barcode || "" },
+                { type: "String", val: r.gtin || "" },
+                { type: r.qty !== "" && r.qty !== null ? "Number" : "String", val: r.qty ?? "" },
+                { type: r.salePrice !== "" && r.salePrice !== null ? "Number" : "String", val: r.salePrice ?? "" },
+                { type: r.costPrice !== "" && r.costPrice !== null ? "Number" : "String", val: r.costPrice ?? "" }
+            ]);
+            downloadExcelSpreadsheetXml([{ name: "Juleb_Products", headers, rows: sheetRows }], `Juleb_Products_${getLocalDateStr()}.xls`);
             showToast(`📥 تم تنزيل ملف Excel (${extractedRows.length} صنف)`);
         });
 
         csvBtn.addEventListener("click", () => {
             if (!extractedRows.length) return;
-            downloadCsvFile(extractedRows, `Juleb_Products_${getLocalDateStr()}.csv`);
+            const headers = ["م", "اسم الصنف", "رقم الصنف", "الباركود", "GTIN", "الكمية المتاحة", "سعر البيع", "سعر الشراء"];
+            const rows = extractedRows.map((r, idx) => [
+                idx + 1, r.name || "", r.default_code || "", r.barcode || "", r.gtin || "",
+                r.qty ?? "", r.salePrice ?? "", r.costPrice ?? ""
+            ]);
+            downloadCsvFile(headers, rows, `Juleb_Products_${getLocalDateStr()}.csv`);
             showToast(`📄 تم تنزيل ملف CSV (${extractedRows.length} صنف)`);
         });
     }
 
     // -------------------------------------------------------------
-    // CASH OPENING / CLOSING MODALS (existing core behavior)
+    // DAILY PAYMENT METHODS BY USER REPORT
+    // -------------------------------------------------------------
+    function parseOdooUtcDateToLocalStr(odooDateStr) {
+        if (!odooDateStr) return "";
+        const iso = odooDateStr.includes("T") ? odooDateStr : odooDateStr.replace(" ", "T") + "Z";
+        const d = new Date(iso);
+        if (isNaN(d.getTime())) return odooDateStr.substring(0, 10);
+        return getLocalDateStr(d);
+    }
+
+    function addDaysToIsoDate(dateStr, deltaDays) {
+        const d = new Date(`${dateStr}T12:00:00`);
+        d.setDate(d.getDate() + deltaDays);
+        return getLocalDateStr(d);
+    }
+
+    async function fetchDailyPaymentsReport(targetDateStr, branchOnly = true) {
+        const branch = await resolvePosBranchContext();
+        const prevDay = addDaysToIsoDate(targetDateStr, -1);
+        const nextDay = addDaysToIsoDate(targetDateStr, 1);
+
+        const domain = [
+            ["state", "!=", "cancel"],
+            ["date_order", ">=", `${prevDay} 00:00:00`],
+            ["date_order", "<=", `${nextDay} 23:59:59`]
+        ];
+        if (branchOnly && branch && branch.configId) {
+            domain.push(["config_id", "=", branch.configId]);
+        }
+
+        // Probe available cashier fields (employee_id may exist in Odoo hr_pos_employee)
+        let orderFields = ["id", "name", "date_order", "user_id", "amount_total", "config_id"];
+        try {
+            const ordMeta = await odooCallKw("pos.order", "fields_get", [], { attributes: ["type"] });
+            if (ordMeta && ordMeta.employee_id) orderFields.push("employee_id");
+        } catch (_) {}
+
+        const rawOrders = await odooCallKw("pos.order", "search_read", [domain], {
+            fields: orderFields,
+            order: "id asc",
+            limit: 4000
+        });
+
+        const orders = (Array.isArray(rawOrders) ? rawOrders : []).filter(o =>
+            parseOdooUtcDateToLocalStr(o.date_order) === targetDateStr
+        );
+
+        const orderMap = new Map();
+        orders.forEach(o => {
+            const cashier = (Array.isArray(o.employee_id) && o.employee_id[1])
+                ? o.employee_id[1]
+                : (Array.isArray(o.user_id) && o.user_id[1] ? o.user_id[1] : "غير محدد");
+            orderMap.set(o.id, { ...o, cashier });
+        });
+
+        const orderIds = Array.from(orderMap.keys());
+        let payments = [];
+        if (orderIds.length > 0) {
+            for (let i = 0; i < orderIds.length; i += 500) {
+                const chunk = orderIds.slice(i, i + 500);
+                const pRows = await odooCallKw("pos.payment", "search_read", [
+                    [["pos_order_id", "in", chunk]]
+                ], {
+                    fields: ["pos_order_id", "payment_method_id", "amount"],
+                    limit: 5000
+                });
+                if (Array.isArray(pRows)) payments.push(...pRows);
+            }
+        }
+
+        const methodTotals = new Map();
+        const userTotals = new Map();
+
+        orders.forEach(o => {
+            const cashier = orderMap.get(o.id).cashier;
+            if (!userTotals.has(cashier)) {
+                userTotals.set(cashier, { cashier, orderCount: 0, byMethod: {}, total: 0 });
+            }
+            userTotals.get(cashier).orderCount += 1;
+        });
+
+        payments.forEach(p => {
+            const oid = Array.isArray(p.pos_order_id) ? p.pos_order_id[0] : p.pos_order_id;
+            const ord = orderMap.get(oid);
+            if (!ord) return;
+            const mName = Array.isArray(p.payment_method_id) ? p.payment_method_id[1] : "أخرى";
+            const amt = Number(p.amount) || 0;
+
+            if (!methodTotals.has(mName)) methodTotals.set(mName, { method: mName, count: 0, total: 0 });
+            const mEntry = methodTotals.get(mName);
+            mEntry.count += 1;
+            mEntry.total += amt;
+
+            const uEntry = userTotals.get(ord.cashier);
+            uEntry.byMethod[mName] = (uEntry.byMethod[mName] || 0) + amt;
+            uEntry.total += amt;
+        });
+
+        const methodsList = Array.from(methodTotals.values()).sort((a, b) => b.total - a.total);
+        const usersList = Array.from(userTotals.values()).sort((a, b) => b.total - a.total);
+        const grandTotal = methodsList.reduce((s, m) => s + m.total, 0);
+
+        return {
+            date: targetDateStr,
+            branchName: branch.configName || branch.warehouseName || "الفرع",
+            orderCount: orders.length,
+            methodsList,
+            usersList,
+            grandTotal
+        };
+    }
+
+    async function openDailyPaymentsModal() {
+        closeActiveModal();
+        currentModalType = "payments";
+
+        const ctx = await sendBgMessage("GET_POS_CONTEXT", { date: getLocalDateStr(), time: getLocalTimeStr() });
+        const currency = ctx.currencySymbol || "ج.م";
+        const todayStr = getLocalDateStr();
+        let lastReportData = null;
+
+        const overlay = document.createElement("div");
+        overlay.id = "pfs-pos-overlay";
+        overlay.innerHTML = `
+            <div class="pfs-pos-card wide">
+                <div class="pfs-pos-header">
+                    <div class="pfs-pos-title-wrap">
+                        <h2 class="pfs-pos-title">💳 تقرير طرق الدفع اليوم (حسب كل مستخدم)</h2>
+                        <p class="pfs-pos-subtitle">يعرض إجمالي الكاش والشبكة/مدى/فيزا والتأمين وكل طرق الدفع مقسمة حسب كل صيدلي أو كاشير</p>
+                    </div>
+                    <button type="button" class="pfs-pos-close-x" id="pfsModalDismiss" title="إغلاق">✕</button>
+                </div>
+
+                <div class="pfs-pos-field-row" style="align-items:flex-end;">
+                    <div class="pfs-pos-field">
+                        <label>التاريخ</label>
+                        <input type="date" class="pfs-pos-input" id="pfsPayReportDate" value="${todayStr}">
+                    </div>
+                    <div class="pfs-pos-field">
+                        <label>النطاق</label>
+                        <select class="pfs-select" id="pfsPayReportScope">
+                            <option value="branch" selected>نقطة البيع / الفرع الحالي</option>
+                            <option value="all">جميع نقاط البيع بالشركة</option>
+                        </select>
+                    </div>
+                    <div class="pfs-pos-field">
+                        <button type="button" class="pfs-pos-btn pfs-pos-btn-primary" id="pfsRunPayReportBtn">🔄 عرض التقرير</button>
+                    </div>
+                </div>
+
+                <div id="pfsPayReportStatus" style="font-size:12.5px;color:#cbd5e1;margin-bottom:8px;">جاري تحميل بيانات اليوم...</div>
+                <div id="pfsPayReportBody"></div>
+                <div class="pfs-pos-error-box" id="pfsPayReportErr" style="display:none;"></div>
+
+                <div class="pfs-pos-actions">
+                    <button type="button" class="pfs-pos-btn pfs-pos-btn-primary" id="pfsExportPayXlsBtn" disabled>📥 تصدير التقرير Excel</button>
+                    <button type="button" class="pfs-pos-btn pfs-pos-btn-secondary" id="pfsClosePayBtn">إغلاق</button>
+                </div>
+            </div>
+        `;
+
+        document.body.appendChild(overlay);
+
+        const dateEl = overlay.querySelector("#pfsPayReportDate");
+        const scopeEl = overlay.querySelector("#pfsPayReportScope");
+        const runBtn = overlay.querySelector("#pfsRunPayReportBtn");
+        const statusEl = overlay.querySelector("#pfsPayReportStatus");
+        const bodyEl = overlay.querySelector("#pfsPayReportBody");
+        const errEl = overlay.querySelector("#pfsPayReportErr");
+        const exportBtn = overlay.querySelector("#pfsExportPayXlsBtn");
+
+        const loadReport = async () => {
+            errEl.style.display = "none";
+            exportBtn.disabled = true;
+            runBtn.disabled = true;
+            statusEl.textContent = "جاري سحب الفواتير وطرق الدفع من جوليب...";
+            bodyEl.innerHTML = "";
+
+            try {
+                const rep = await fetchDailyPaymentsReport(dateEl.value || todayStr, scopeEl.value === "branch");
+                lastReportData = rep;
+                statusEl.textContent = `✅ ${rep.date} (${rep.branchName}) — إجمالي الفواتير: ${rep.orderCount} | الإجمالي: ${formatMoney(rep.grandTotal)} ${currency}`;
+
+                if (rep.orderCount === 0) {
+                    bodyEl.innerHTML = `<div class="pfs-pos-stat" style="text-align:center;color:#94a3b8;">لا توجد مبيعات مسجلة في هذا التاريخ.</div>`;
+                    return;
+                }
+
+                const methodCols = rep.methodsList.map(m => m.method);
+                const methodsTableHtml = `
+                    <div class="pfs-table-preview" style="margin-bottom:12px;">
+                        <table>
+                            <thead><tr><th>طريقة الدفع</th><th>عدد العمليات</th><th>الإجمالي (${escapeHtml(currency)})</th></tr></thead>
+                            <tbody>
+                                ${rep.methodsList.map(m => `
+                                    <tr>
+                                        <td><strong>${escapeHtml(m.method)}</strong></td>
+                                        <td>${m.count}</td>
+                                        <td style="direction:ltr;text-align:right;font-weight:700;color:#6ee7b7;">${formatMoney(m.total)}</td>
+                                    </tr>
+                                `).join("")}
+                                <tr style="background:rgba(16,185,129,0.12);">
+                                    <td><strong>الإجمالي الكلي</strong></td>
+                                    <td><strong>${rep.methodsList.reduce((s, m) => s + m.count, 0)}</strong></td>
+                                    <td style="direction:ltr;text-align:right;font-weight:800;color:#34d399;">${formatMoney(rep.grandTotal)}</td>
+                                </tr>
+                            </tbody>
+                        </table>
+                    </div>
+                `;
+
+                const usersTableHtml = `
+                    <div class="pfs-table-preview">
+                        <table>
+                            <thead>
+                                <tr>
+                                    <th>المستخدم / الصيدلي</th>
+                                    <th>الفواتير</th>
+                                    ${methodCols.map(mc => `<th>${escapeHtml(mc)}</th>`).join("")}
+                                    <th>الإجمالي</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                ${rep.usersList.map(u => `
+                                    <tr>
+                                        <td><strong>${escapeHtml(u.cashier)}</strong></td>
+                                        <td>${u.orderCount}</td>
+                                        ${methodCols.map(mc => `<td style="direction:ltr;text-align:right;">${formatMoney(u.byMethod[mc] || 0)}</td>`).join("")}
+                                        <td style="direction:ltr;text-align:right;font-weight:800;color:#38bdf8;">${formatMoney(u.total)}</td>
+                                    </tr>
+                                `).join("")}
+                            </tbody>
+                        </table>
+                    </div>
+                `;
+
+                bodyEl.innerHTML = methodsTableHtml + usersTableHtml;
+                exportBtn.disabled = false;
+            } catch (err) {
+                errEl.textContent = `تعذّر سحب التقرير: ${err.message}`;
+                errEl.style.display = "block";
+                statusEl.textContent = "حدث خطأ أثناء تحميل التقرير.";
+            } finally {
+                runBtn.disabled = false;
+            }
+        };
+
+        overlay.querySelector("#pfsModalDismiss").addEventListener("click", closeActiveModal);
+        overlay.querySelector("#pfsClosePayBtn").addEventListener("click", closeActiveModal);
+        runBtn.addEventListener("click", loadReport);
+        dateEl.addEventListener("change", loadReport);
+        scopeEl.addEventListener("change", loadReport);
+
+        exportBtn.addEventListener("click", () => {
+            if (!lastReportData) return;
+            const rep = lastReportData;
+            const methodCols = rep.methodsList.map(m => m.method);
+            const summaryRows = rep.methodsList.map(m => [
+                { type: "String", val: m.method },
+                { type: "Number", val: m.count },
+                { type: "Number", val: m.total }
+            ]);
+            const userHeaders = ["المستخدم / الصيدلي", "عدد الفواتير", ...methodCols, "الإجمالي"];
+            const userRows = rep.usersList.map(u => [
+                { type: "String", val: u.cashier },
+                { type: "Number", val: u.orderCount },
+                ...methodCols.map(mc => ({ type: "Number", val: u.byMethod[mc] || 0 })),
+                { type: "Number", val: u.total }
+            ]);
+            downloadExcelSpreadsheetXml([
+                { name: "Payment_Methods", headers: ["طريقة الدفع", "عدد العمليات", "الإجمالي"], rows: summaryRows },
+                { name: "By_User", headers: userHeaders, rows: userRows }
+            ], `Juleb_Payments_${rep.date}.xls`);
+            showToast("📥 تم تصدير تقرير طرق الدفع إلى Excel");
+        });
+
+        loadReport();
+    }
+
+    // -------------------------------------------------------------
+    // CASH OPENING / CLOSING MODALS
     // -------------------------------------------------------------
     function buildDenomGridHtml(currencySymbol) {
         const rowsHtml = DENOMS.map(d => `
@@ -1900,10 +2681,15 @@
         const activeOpenCash = ctx.activeSession && ctx.activeSession.openingCash !== undefined
             ? Number(ctx.activeSession.openingCash)
             : null;
-
-        const hasDepositPrior = Boolean(ctx.hasPriorRecords || Number(ctx.prevShiftCash) !== 0);
-        const defaultBaselineMode = hasDepositPrior ? "deposit" : (activeOpenCash !== null && activeOpenCash > 0 ? "opening" : "deposit");
         let currentExtractionMethod = extracted.extractionMethod || "manual";
+
+        const breakdownChipsHtml = (extracted.paymentBreakdown && extracted.paymentBreakdown.length > 0)
+            ? `<div class="pfs-pos-badges" style="margin-top:-4px;margin-bottom:12px;">
+                ${extracted.paymentBreakdown.map(m => `
+                    <span class="pfs-pos-badge ${m.isCash ? "ok" : ""}">${escapeHtml(m.name)}: ${formatMoney(m.total)} ${escapeHtml(currency)}</span>
+                `).join("")}
+               </div>`
+            : "";
 
         const overlay = document.createElement("div");
         overlay.id = "pfs-pos-overlay";
@@ -1912,7 +2698,7 @@
                 <div class="pfs-pos-header">
                     <div class="pfs-pos-title-wrap">
                         <h2 class="pfs-pos-title">عدّ النقود وتسوية الكاش — غلق جلسة المبيعات</h2>
-                        <p class="pfs-pos-subtitle">عدّ الكاش الفعلي بالدرج ليتم حفظ التسوية تلقائياً في نظام الصيدلية المالي (deposit) ثم إغلاق الجلسة</p>
+                        <p class="pfs-pos-subtitle">عدّ إجمالي الفلوس الموجودة بالدرج بالكامل — يُسجَّل التراكمي تلقائياً في deposit ليطابق إجمالي الدرج آخر الشهر</p>
                     </div>
                     <button type="button" class="pfs-pos-close-x" id="pfsModalDismiss" title="إلغاء">✕</button>
                 </div>
@@ -1925,16 +2711,18 @@
                     ${sessionInfo.sessionName ? `<span class="pfs-pos-badge">جلسة: ${escapeHtml(sessionInfo.sessionName)}</span>` : ""}
                 </div>
 
+                ${breakdownChipsHtml}
+
                 ${ctx.isMonthClosed ? `<div class="pfs-pos-error-box">⚠️ تنبيه: شهر (${nowDate.substring(0, 7)}) مقفّل في نظام الصيدلية المالي. لن يتم الحفظ إلا بعد فتح الشهر أو تغيير التاريخ.</div>` : ""}
 
                 <div class="pfs-pos-info-grid">
                     <div class="pfs-pos-stat">
-                        <div class="pfs-pos-stat-label">كاش بداية الجلسة المسجّل</div>
-                        <div class="pfs-pos-stat-val">${activeOpenCash !== null ? `${formatMoney(activeOpenCash)} ${escapeHtml(currency)}` : "غير مسجّل"}</div>
+                        <div class="pfs-pos-stat-label">رصيد الدرج السابق في deposit</div>
+                        <div class="pfs-pos-stat-val">${formatMoney(ctx.prevShiftCash)} ${escapeHtml(currency)}</div>
                     </div>
                     <div class="pfs-pos-stat">
-                        <div class="pfs-pos-stat-label">رصيد الدرج السابق (deposit)</div>
-                        <div class="pfs-pos-stat-val">${formatMoney(ctx.prevShiftCash)} ${escapeHtml(currency)}</div>
+                        <div class="pfs-pos-stat-label">كاش فتح الجلسة (للعلم)</div>
+                        <div class="pfs-pos-stat-val">${activeOpenCash !== null ? `${formatMoney(activeOpenCash)} ${escapeHtml(currency)}` : "غير مسجّل"}</div>
                     </div>
                     <div class="pfs-pos-stat">
                         <div class="pfs-pos-stat-label">إيداعات / مصروفات الوردية</div>
@@ -1947,7 +2735,7 @@
                 <div class="pfs-pos-field-row">
                     <div class="pfs-pos-field">
                         <label>
-                            <span>مبيعات الكاش على السيستم (${escapeHtml(currency)})</span>
+                            <span>كاش السيستم لهذه الوردية (${escapeHtml(currency)})</span>
                             <button type="button" class="pfs-pos-btn-mini" id="pfsRetryExtractBtn">🔄 إعادة سحب من جوليب</button>
                         </label>
                         <input type="number" step="0.01" min="0" class="pfs-pos-input" id="pfsSystemCashInput" value="${extracted.cashSales !== null ? Number(extracted.cashSales).toFixed(2) : ""}" placeholder="0.00">
@@ -1956,19 +2744,6 @@
                         <label><span>ملاحظات التسوية (اختياري)</span></label>
                         <input type="text" class="pfs-pos-input" id="pfsCloseNotesInput" placeholder="أي ملاحظات حول العجز/الزيادة أو الجلسة...">
                     </div>
-                </div>
-
-                <div class="pfs-pos-baseline-box">
-                    <span style="color:#94a3b8;font-weight:700;">أساس احتساب كاش الوردية:</span>
-                    <label>
-                        <input type="radio" name="pfsBaselineMode" value="deposit" ${defaultBaselineMode === "deposit" ? "checked" : ""}>
-                        رصيد الدرج في deposit (${formatMoney(ctx.prevShiftCash)})
-                    </label>
-                    ${activeOpenCash !== null ? `
-                    <label>
-                        <input type="radio" name="pfsBaselineMode" value="opening" ${defaultBaselineMode === "opening" ? "checked" : ""}>
-                        كاش فتح الجلسة (${formatMoney(activeOpenCash)})
-                    </label>` : ""}
                 </div>
 
                 <div class="pfs-pos-preview-box" id="pfsLivePreviewBox"></div>
@@ -1995,19 +2770,12 @@
         const errorBox = overlay.querySelector("#pfsCloseErrorBox");
         const extractBadge = overlay.querySelector("#pfsExtractBadge");
 
-        const getSelectedBaseline = () => {
-            const checked = overlay.querySelector("input[name='pfsBaselineMode']:checked");
-            const mode = checked ? checked.value : "deposit";
-            const baseVal = mode === "opening" && activeOpenCash !== null ? activeOpenCash : Number(ctx.prevShiftCash || 0);
-            return { mode, baseVal };
-        };
-
         let latestDenomData = { total: 0, breakdown: {} };
         const updateLivePreview = () => {
             const closingCash = latestDenomData.total;
             const systemCash = Number(sysCashInput.value) || 0;
-            const { baseVal } = getSelectedBaseline();
-            const shiftCash = closingCash - baseVal + Number(ctx.shiftDeposits || 0) + Number(ctx.shiftDrawerExpenses || 0);
+            const prevDrawer = Number(ctx.prevShiftCash || 0);
+            const shiftCash = closingCash - prevDrawer + Number(ctx.shiftDeposits || 0) + Number(ctx.shiftDrawerExpenses || 0);
             const diff = shiftCash - systemCash;
             let statusTxt = "متطابق";
             let statusColor = "#38bdf8";
@@ -2020,7 +2788,8 @@
             }
 
             previewBox.innerHTML = `
-                <div class="pfs-pos-preview-line"><span>صافي كاش الوردية الفعلي:</span><strong>${formatMoney(shiftCash)} ${escapeHtml(currency)}</strong></div>
+                <div class="pfs-pos-preview-line"><span>إجمالي اللي في الدرج الآن (سيطابق رصيد الدرج في deposit):</span><strong style="color:#34d399;">${formatMoney(closingCash)} ${escapeHtml(currency)}</strong></div>
+                <div class="pfs-pos-preview-line"><span>صافي كاش الوردية الفعلي (بعد طرح السابق ${formatMoney(prevDrawer)}):</span><strong>${formatMoney(shiftCash)} ${escapeHtml(currency)}</strong></div>
                 <div class="pfs-pos-preview-line"><span>مبيعات الكاش (السيستم):</span><strong>${formatMoney(systemCash)} ${escapeHtml(currency)}</strong></div>
                 <div class="pfs-pos-preview-line"><span>النتيجة:</span><strong style="color:${statusColor};">${statusTxt}</strong></div>
             `;
@@ -2034,7 +2803,6 @@
         updateLivePreview();
 
         sysCashInput.addEventListener("input", updateLivePreview);
-        overlay.querySelectorAll("input[name='pfsBaselineMode']").forEach(r => r.addEventListener("change", updateLivePreview));
 
         overlay.querySelector("#pfsRetryExtractBtn").addEventListener("click", async () => {
             const retryBtn = overlay.querySelector("#pfsRetryExtractBtn");
@@ -2074,7 +2842,6 @@
             }
 
             const denomRes = getDenomData();
-            const { mode } = getSelectedBaseline();
             const btnSaveAndClose = overlay.querySelector("#pfsSaveAndCloseBtn");
             const btnSaveOnly = overlay.querySelector("#pfsSaveOnlyBtn");
             if (btnSaveAndClose) btnSaveAndClose.disabled = true;
@@ -2086,7 +2853,7 @@
                 closingCash: denomRes.total,
                 systemCash: Number(sysCashInput.value),
                 openingCash: activeOpenCash,
-                baselineMode: mode,
+                baselineMode: "deposit",
                 denominations: denomRes.breakdown,
                 notes: (overlay.querySelector("#pfsCloseNotesInput").value || "").trim(),
                 cashierName: sessionInfo.cashierName || (ctx.activeSession && ctx.activeSession.cashierName) || "جوليب POS",
@@ -2172,7 +2939,7 @@
         if (Date.now() < bypassCloseUntil) return;
         const target = e.target;
         if (!target || typeof target.closest !== "function") return;
-        if (target.closest("#pfs-pos-overlay") || target.closest("#pfs-pos-toolbar") || target.closest("#pfs-pos-restore-tab")) return;
+        if (target.closest("#pfs-pos-overlay") || target.closest("#pfs-pos-toolbar") || target.closest("#pfs-pos-restore-tab") || target.closest("#pfs-scan-banner")) return;
 
         const clickable = target.closest("button, [role='button'], .button, .btn, a, input[type='submit']");
         if (!clickable || !isCloseSessionTrigger(clickable)) return;
@@ -2190,16 +2957,19 @@
         const routeKey = `${window.location.pathname}${window.location.search}${window.location.hash}`;
         if (!forceCheck && routeKey === lastCheckedRouteKey) return;
         lastCheckedRouteKey = routeKey;
+        cachedBranchContext = null;
 
-        const [ctx, printerStatus] = await Promise.all([
+        const [ctx, printerStatus, updateInfo] = await Promise.all([
             sendBgMessage("GET_POS_CONTEXT", { date: getLocalDateStr(), time: getLocalTimeStr() }),
-            sendBgMessage("GET_PRINTER_STATUS")
+            sendBgMessage("GET_PRINTER_STATUS"),
+            sendBgMessage("CHECK_SERVER_UPDATE")
         ]);
         renderFloatingToolbar({
             serverOnline: Boolean(ctx.serverOnline),
             printerOnline: Boolean(printerStatus && printerStatus.printerOnline),
             activeSession: ctx.activeSession || null,
-            currencySymbol: ctx.currencySymbol || "ج.م"
+            currencySymbol: ctx.currencySymbol || "ج.م",
+            updateInfo: (updateInfo && updateInfo.ok) ? updateInfo : null
         });
 
         if (isPosUiRoute()) {
@@ -2239,6 +3009,9 @@
         } else if (msg.type === "TRIGGER_EXPORT_MODAL") {
             openProductExportModal();
             sendResponse({ ok: true });
+        } else if (msg.type === "TRIGGER_PAYMENTS_MODAL") {
+            openDailyPaymentsModal();
+            sendResponse({ ok: true });
         } else if (msg.type === "TOGGLE_TOOLBAR_VISIBILITY") {
             toolbarState.hidden = !toolbarState.hidden;
             saveToolbarState().then(() => renderFloatingToolbar());
@@ -2249,6 +3022,7 @@
     (async () => {
         await loadToolbarState();
         document.addEventListener("click", onDocumentClickCapture, true);
+        setupPassiveBarcodeListener();
         hookSpaNavigation();
         handleRouteCheck(true);
     })();
