@@ -10,6 +10,8 @@ $DbTmpFile = Join-Path $DataDir "pharmacy_db.tmp.json"
 $DbBackupFile = Join-Path $DataDir "pharmacy_db.backup.json"
 $PosSessionFile = Join-Path $DataDir "pos_sessions.json"
 $PosSessionTmpFile = Join-Path $DataDir "pos_sessions.tmp.json"
+$LabelRecipesFile = Join-Path $DataDir "label_recipes.json"
+$LabelRecipesTmpFile = Join-Path $DataDir "label_recipes.tmp.json"
 $Utf8NoBom = New-Object System.Text.UTF8Encoding($false)
 
 if (-not (Test-Path $DataDir)) {
@@ -152,6 +154,43 @@ try {
             continue
         }
 
+        if ($PathName -eq "/api/label/recipes" -and $Req.HttpMethod -eq "GET") {
+            if (Test-Path $LabelRecipesFile) {
+                try {
+                    $Raw = [System.IO.File]::ReadAllText($LabelRecipesFile, $Utf8NoBom).Trim()
+                    if (-not [string]::IsNullOrWhiteSpace($Raw)) {
+                        $null = $Raw | ConvertFrom-Json
+                        if ($Raw.StartsWith("{")) {
+                            Send-JsonResponse $Res 200 ("{`"ok`":true," + $Raw.Substring(1))
+                            continue
+                        }
+                    }
+                } catch {}
+            }
+            Send-JsonResponse $Res 200 "{`"ok`":true,`"updatedAt`":0,`"pinnedRecipes`":[],`"customMedicines`":[],`"printHistory`":[],`"settings`":{}}"
+            continue
+        }
+
+        if ($PathName -eq "/api/label/recipes" -and $Req.HttpMethod -eq "POST") {
+            try {
+                $Trimmed = Read-RequestBodyUtf8 $Req
+                if ([string]::IsNullOrWhiteSpace($Trimmed)) {
+                    Send-JsonResponse $Res 400 "{`"ok`":false,`"error`":`"Empty body`"}"
+                    continue
+                }
+                $null = $Trimmed | ConvertFrom-Json
+                $NowMs = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+                $OutJson = "{`"updatedAt`":$NowMs," + $Trimmed.Substring(1)
+                [System.IO.File]::WriteAllText($LabelRecipesTmpFile, $OutJson, $Utf8NoBom)
+                Move-Item -Path $LabelRecipesTmpFile -Destination $LabelRecipesFile -Force
+                Send-JsonResponse $Res 200 "{`"ok`":true,`"updatedAt`":$NowMs}"
+            } catch {
+                $ErrMsg = ($_.Exception.Message -replace '"', '\"')
+                Send-JsonResponse $Res 500 "{`"ok`":false,`"error`":`"$ErrMsg`"}"
+            }
+            continue
+        }
+
         if ($PathName -eq "/api/pos/session-close" -and $Req.HttpMethod -eq "POST") {
             try {
                 $Trimmed = Read-RequestBodyUtf8 $Req
@@ -164,6 +203,43 @@ try {
                 $OutJson = "{`"updatedAt`":$NowMs,`"activeSession`":null,`"lastClosed`":$LastClosedRaw}"
                 [System.IO.File]::WriteAllText($PosSessionTmpFile, $OutJson, $Utf8NoBom)
                 Move-Item -Path $PosSessionTmpFile -Destination $PosSessionFile -Force
+                Send-JsonResponse $Res 200 "{`"ok`":true,`"updatedAt`":$NowMs}"
+            } catch {
+                $ErrMsg = ($_.Exception.Message -replace '"', '\"')
+                Send-JsonResponse $Res 500 "{`"ok`":false,`"error`":`"$ErrMsg`"}"
+            }
+            continue
+        }
+
+        if ($PathName -eq "/api/label/recipes" -and $Req.HttpMethod -eq "GET") {
+            if (Test-Path $LabelRecipesFile) {
+                try {
+                    $Raw = [System.IO.File]::ReadAllText($LabelRecipesFile, $Utf8NoBom).Trim()
+                    if (-not [string]::IsNullOrWhiteSpace($Raw)) {
+                        $null = $Raw | ConvertFrom-Json
+                        if ($Raw.StartsWith("{")) {
+                            Send-JsonResponse $Res 200 ("{`"ok`":true," + $Raw.Substring(1))
+                            continue
+                        }
+                    }
+                } catch {}
+            }
+            Send-JsonResponse $Res 200 "{`"ok`":true,`"updatedAt`":0,`"pinnedRecipes`":[],`"customMedicines`":[],`"printHistory`":[],`"settings`":{}}"
+            continue
+        }
+
+        if ($PathName -eq "/api/label/recipes" -and $Req.HttpMethod -eq "POST") {
+            try {
+                $Trimmed = Read-RequestBodyUtf8 $Req
+                if ([string]::IsNullOrWhiteSpace($Trimmed)) {
+                    Send-JsonResponse $Res 400 "{`"ok`":false,`"error`":`"Empty body`"}"
+                    continue
+                }
+                $null = $Trimmed | ConvertFrom-Json
+                $NowMs = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+                $OutJson = "{`"updatedAt`":$NowMs," + $Trimmed.Substring(1)
+                [System.IO.File]::WriteAllText($LabelRecipesTmpFile, $OutJson, $Utf8NoBom)
+                Move-Item -Path $LabelRecipesTmpFile -Destination $LabelRecipesFile -Force
                 Send-JsonResponse $Res 200 "{`"ok`":true,`"updatedAt`":$NowMs}"
             } catch {
                 $ErrMsg = ($_.Exception.Message -replace '"', '\"')
@@ -223,6 +299,43 @@ try {
                 [System.IO.File]::WriteAllText($DbTmpFile, $OutJson, $Utf8NoBom)
                 Move-Item -Path $DbTmpFile -Destination $DbFile -Force
 
+                Send-JsonResponse $Res 200 "{`"ok`":true,`"updatedAt`":$NowMs}"
+            } catch {
+                $ErrMsg = ($_.Exception.Message -replace '"', '\"')
+                Send-JsonResponse $Res 500 "{`"ok`":false,`"error`":`"$ErrMsg`"}"
+            }
+            continue
+        }
+
+        if ($PathName -eq "/api/label/recipes" -and $Req.HttpMethod -eq "GET") {
+            if (Test-Path $LabelRecipesFile) {
+                try {
+                    $Raw = [System.IO.File]::ReadAllText($LabelRecipesFile, $Utf8NoBom).Trim()
+                    if (-not [string]::IsNullOrWhiteSpace($Raw)) {
+                        $null = $Raw | ConvertFrom-Json
+                        if ($Raw.StartsWith("{")) {
+                            Send-JsonResponse $Res 200 ("{`"ok`":true," + $Raw.Substring(1))
+                            continue
+                        }
+                    }
+                } catch {}
+            }
+            Send-JsonResponse $Res 200 "{`"ok`":true,`"updatedAt`":0,`"pinnedRecipes`":[],`"customMedicines`":[],`"printHistory`":[],`"settings`":{}}"
+            continue
+        }
+
+        if ($PathName -eq "/api/label/recipes" -and $Req.HttpMethod -eq "POST") {
+            try {
+                $Trimmed = Read-RequestBodyUtf8 $Req
+                if ([string]::IsNullOrWhiteSpace($Trimmed)) {
+                    Send-JsonResponse $Res 400 "{`"ok`":false,`"error`":`"Empty body`"}"
+                    continue
+                }
+                $null = $Trimmed | ConvertFrom-Json
+                $NowMs = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+                $OutJson = "{`"updatedAt`":$NowMs," + $Trimmed.Substring(1)
+                [System.IO.File]::WriteAllText($LabelRecipesTmpFile, $OutJson, $Utf8NoBom)
+                Move-Item -Path $LabelRecipesTmpFile -Destination $LabelRecipesFile -Force
                 Send-JsonResponse $Res 200 "{`"ok`":true,`"updatedAt`":$NowMs}"
             } catch {
                 $ErrMsg = ($_.Exception.Message -replace '"', '\"')

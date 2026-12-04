@@ -17,6 +17,8 @@ const DB_TMP_FILE = path.join(DATA_DIR, "pharmacy_db.tmp.json");
 const DB_BACKUP_FILE = path.join(DATA_DIR, "pharmacy_db.backup.json");
 const POS_SESSION_FILE = path.join(DATA_DIR, "pos_sessions.json");
 const POS_SESSION_TMP_FILE = path.join(DATA_DIR, "pos_sessions.tmp.json");
+const LABEL_RECIPES_FILE = path.join(DATA_DIR, "label_recipes.json");
+const LABEL_RECIPES_TMP_FILE = path.join(DATA_DIR, "label_recipes.tmp.json");
 
 if (!fs.existsSync(DATA_DIR)) {
     fs.mkdirSync(DATA_DIR, { recursive: true });
@@ -108,6 +110,38 @@ function writePosSessionEnvelope(activeSession, lastClosed) {
     return updatedAt;
 }
 
+function readLabelRecipesEnvelope() {
+    if (!fs.existsSync(LABEL_RECIPES_FILE)) {
+        return { updatedAt: 0, pinnedRecipes: [], customMedicines: [], printHistory: [], settings: {} };
+    }
+    try {
+        const parsed = JSON.parse(fs.readFileSync(LABEL_RECIPES_FILE, "utf8"));
+        return {
+            updatedAt: Number(parsed.updatedAt) || 0,
+            pinnedRecipes: Array.isArray(parsed.pinnedRecipes) ? parsed.pinnedRecipes : [],
+            customMedicines: Array.isArray(parsed.customMedicines) ? parsed.customMedicines : [],
+            printHistory: Array.isArray(parsed.printHistory) ? parsed.printHistory : [],
+            settings: parsed.settings && typeof parsed.settings === "object" ? parsed.settings : {}
+        };
+    } catch (_) {
+        return { updatedAt: 0, pinnedRecipes: [], customMedicines: [], printHistory: [], settings: {} };
+    }
+}
+
+function writeLabelRecipesEnvelope(payload) {
+    const updatedAt = Date.now();
+    const out = {
+        updatedAt,
+        pinnedRecipes: Array.isArray(payload.pinnedRecipes) ? payload.pinnedRecipes : [],
+        customMedicines: Array.isArray(payload.customMedicines) ? payload.customMedicines : [],
+        printHistory: Array.isArray(payload.printHistory) ? payload.printHistory : [],
+        settings: payload.settings && typeof payload.settings === "object" ? payload.settings : {}
+    };
+    fs.writeFileSync(LABEL_RECIPES_TMP_FILE, JSON.stringify(out, null, 2), "utf8");
+    fs.renameSync(LABEL_RECIPES_TMP_FILE, LABEL_RECIPES_FILE);
+    return updatedAt;
+}
+
 function readJsonBody(req, callback) {
     let body = "";
     let tooLarge = false;
@@ -174,6 +208,24 @@ const server = http.createServer((req, res) => {
             }
             const lastClosed = payload && Object.keys(payload).length > 0 ? payload : null;
             const updatedAt = writePosSessionEnvelope(null, lastClosed);
+            sendJson(req, res, 200, { ok: true, updatedAt });
+        });
+        return;
+    }
+
+    if (pathname === "/api/label/recipes" && req.method === "GET") {
+        const lbl = readLabelRecipesEnvelope();
+        sendJson(req, res, 200, { ok: true, ...lbl });
+        return;
+    }
+
+    if (pathname === "/api/label/recipes" && req.method === "POST") {
+        readJsonBody(req, (err, payload, status) => {
+            if (err || !payload || typeof payload !== "object") {
+                sendJson(req, res, status === 413 ? 413 : 400, { ok: false, error: err ? err.message : "Invalid JSON body" });
+                return;
+            }
+            const updatedAt = writeLabelRecipesEnvelope(payload);
             sendJson(req, res, 200, { ok: true, updatedAt });
         });
         return;

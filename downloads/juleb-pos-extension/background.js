@@ -1,6 +1,8 @@
 const DEFAULT_SETTINGS = {
     serverUrl: "http://127.0.0.1:8080",
+    printServerUrl: "http://127.0.0.1:9123",
     depositAppUrl: "https://deposit-rust-three.vercel.app/",
+    labelAppUrl: "https://label.ahesolu.com",
     autoPromptOpen: true,
     autoPromptClose: true
 };
@@ -16,7 +18,9 @@ async function saveSettings(partial) {
         ...current,
         ...partial,
         serverUrl: (partial.serverUrl || current.serverUrl || DEFAULT_SETTINGS.serverUrl).trim().replace(/\/+$/, ""),
-        depositAppUrl: (partial.depositAppUrl || current.depositAppUrl || DEFAULT_SETTINGS.depositAppUrl).trim()
+        printServerUrl: (partial.printServerUrl || current.printServerUrl || DEFAULT_SETTINGS.printServerUrl).trim().replace(/\/+$/, ""),
+        depositAppUrl: (partial.depositAppUrl || current.depositAppUrl || DEFAULT_SETTINGS.depositAppUrl).trim(),
+        labelAppUrl: (partial.labelAppUrl || current.labelAppUrl || DEFAULT_SETTINGS.labelAppUrl).trim()
     };
     await chrome.storage.local.set({ pfsSettings: next });
     return next;
@@ -331,12 +335,251 @@ function computeShiftCashContext(state, dateStr, timeStr = "23:59") {
 
 async function handlePing() {
     const settings = await getSettings();
-    try {
-        const res = await fetchJsonWithTimeout(`${settings.serverUrl}/api/ping`, {}, 2000);
-        return { ok: Boolean(res.ok && res.data && res.data.ok), serverUrl: settings.serverUrl, data: res.data };
-    } catch (err) {
-        return { ok: false, serverUrl: settings.serverUrl, error: err.message };
+    let syncOk = false;
+    let printOk = false;
+    let syncData = null;
+    let printData = null;
+
+    const [rSync, rPrint] = await Promise.allSettled([
+        fetchJsonWithTimeout(`${settings.serverUrl}/api/ping`, {}, 2000),
+        fetchJsonWithTimeout(`${settings.printServerUrl}/status`, {}, 2000)
+    ]);
+
+    if (rSync.status === "fulfilled" && rSync.value.ok && rSync.value.data && rSync.value.data.ok) {
+        syncOk = true;
+        syncData = rSync.value.data;
     }
+    if (rPrint.status === "fulfilled" && rPrint.value.ok && rPrint.value.data && rPrint.value.data.status === "online") {
+        printOk = true;
+        printData = rPrint.value.data;
+    }
+
+    return {
+        ok: syncOk,
+        printOk,
+        serverUrl: settings.serverUrl,
+        printServerUrl: settings.printServerUrl,
+        data: syncData,
+        printer: (printData && printData.config && printData.config.printer) || (syncData && syncData.printer) || ""
+    };
+}
+
+function normalizeBarcodeKey(code) {
+    if (!code) return "";
+    const digits = String(code).replace(/\D/g, "");
+    if (!digits) return String(code).trim().toLowerCase();
+    return digits.replace(/^0+/, "") || digits;
+}
+
+function normalizeMedNameKey(name) {
+    if (!name) return "";
+    return String(name).toLowerCase().replace(/\s+/g, " ").trim();
+}
+
+function mergePinnedRecipeLists(existingList = [], incomingList = [], preferIncoming = false) {
+    const map = new Map();
+    const putRecord = (rec, overwrite) => {
+        if (!rec || typeof rec !== "object") return;
+        const gtinKey = normalizeBarcodeKey(rec.gtin || rec.barcode);
+        const nameKey = normalizeMedNameKey(rec.medicineName || rec.nameEn || rec.nameAr);
+        const key = gtinKey ? `g:${gtinKey}` : (nameKey ? `n:${nameKey}` : `id:${rec.id}`);
+        if (!map.has(key) || overwrite) {
+            map.set(key, rec);
+        }
+    };
+    (Array.isArray(existingList) ? existingList : []).forEach(r => putRecord(r, false));
+    (Array.isArray(incomingList) ? incomingList : []).forEach(r => putRecord(r, preferIncoming));
+    return Array.from(map.values());
+}
+
+function mergeCustomMedicines(existingList = [], incomingList = []) {
+    const map = new Map();
+    const putMed = (m) => {
+        if (!m || typeof m !== "object") return;
+        const g = normalizeBarcodeKey(m.gtin || m.barcode);
+        const n = normalizeMedNameKey(m.nameEn || m.nameAr || m.name);
+        const key = g ? `g:${g}` : `n:${n}`;
+        if (key && key !== "n:") map.set(key, m);
+    };
+    (Array.isArray(existingList) ? existingList : []).forEach(putMed);
+    (Array.isArray(incomingList) ? incomingList : []).forEach(putMed);
+    return Array.from(map.values());
+}
+
+async function readServerLabelData(settings) {
+    try {
+        const res = await fetchJsonWithTimeout(`${settings.serverUrl}/api/label/recipes`, {}, 2500);
+        if (res.ok && res.data && res.data.ok) {
+            const payload = {
+                updatedAt: Number(res.data.updatedAt) || 0,
+                pinnedRecipes: Array.isArray(res.data.pinnedRecipes) ? res.data.pinnedRecipes : [],
+                customMedicines: Array.isArray(res.data.customMedicines) ? res.data.customMedicines : [],
+                printHistory: Array.isArray(res.data.printHistory) ? res.data.printHistory : [],
+                settings: res.data.settings && typeof res.data.settings === "object" ? res.data.settings : {}
+            };
+            await chrome.storage.local.set({ pfsLabelData: payload });
+            return { serverOnline: true, data: payload };
+        }
+    } catch (_) {}
+
+    const cached = await chrome.storage.local.get(["pfsLabelData"]);
+    return {
+        serverOnline: false,
+        data: cached.pfsLabelData || { updatedAt: 0, pinnedRecipes: [], customMedicines: [], printHistory: [], settings: {} }
+    };
+}
+
+async function writeServerLabelData(settings, labelData) {
+    await chrome.storage.local.set({ pfsLabelData: labelData });
+    try {
+        const res = await fetchJsonWithTimeout(`${settings.serverUrl}/api/label/recipes`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(labelData)
+        }, 3500);
+        return Boolean(res.ok && res.data && res.data.ok);
+    } catch (_) {
+        return false;
+    }
+}
+
+async function handleSyncLabelData(payload = {}) {
+    const settings = await getSettings();
+    const current = await readServerLabelData(settings);
+    const existing = current.data;
+
+    // Keep recipes created inside Juleb POS even if label site hasn't pulled them yet
+    const julebPinned = (existing.pinnedRecipes || []).filter(r => r && r.source === "juleb-pos");
+    const fromLabelPinned = Array.isArray(payload.pinnedRecipes) ? payload.pinnedRecipes : [];
+    const mergedPinned = mergePinnedRecipeLists(fromLabelPinned, julebPinned, false);
+
+    const merged = {
+        updatedAt: Date.now(),
+        pinnedRecipes: mergedPinned,
+        customMedicines: mergeCustomMedicines(existing.customMedicines, payload.customMedicines || []),
+        printHistory: Array.isArray(payload.printHistory) && payload.printHistory.length > 0
+            ? payload.printHistory.slice(0, 100)
+            : (existing.printHistory || []),
+        settings: { ...(existing.settings || {}), ...(payload.settings || {}) }
+    };
+
+    const savedToServer = await writeServerLabelData(settings, merged);
+    return { ok: true, savedToServer, data: merged };
+}
+
+async function handleGetPrinterStatus() {
+    const settings = await getSettings();
+    for (const url of [`${settings.printServerUrl}/status`, `${settings.serverUrl}/api/label/status`]) {
+        try {
+            const res = await fetchJsonWithTimeout(url, {}, 2000);
+            if (res.ok && res.data && res.data.status === "online") {
+                const cfg = res.data.config || {};
+                return {
+                    ok: true,
+                    printerOnline: true,
+                    activePrinter: cfg.printer || "",
+                    printers: Array.isArray(cfg.printers) ? cfg.printers : []
+                };
+            }
+        } catch (_) {}
+    }
+    return { ok: true, printerOnline: false, activePrinter: "", printers: [] };
+}
+
+async function handleGetLabelData() {
+    const settings = await getSettings();
+    const [lbl, printerStatus] = await Promise.all([
+        readServerLabelData(settings),
+        handleGetPrinterStatus()
+    ]);
+    return {
+        ok: true,
+        serverOnline: lbl.serverOnline,
+        data: lbl.data,
+        printerOnline: printerStatus.printerOnline,
+        activePrinter: printerStatus.activePrinter,
+        printers: printerStatus.printers,
+        labelAppUrl: settings.labelAppUrl
+    };
+}
+
+async function handleSavePinnedRecipe(recipe = {}) {
+    const settings = await getSettings();
+    const current = await readServerLabelData(settings);
+    const existing = current.data;
+
+    const cleanRecipe = {
+        id: recipe.id || Date.now(),
+        gtin: recipe.gtin || "",
+        barcode: recipe.barcode || "",
+        medicineName: recipe.medicineName || "",
+        doseForm: recipe.doseForm || "قرص",
+        doseQty: recipe.doseQty || "1",
+        doseFreq: recipe.doseFreq || "مرتين يومياً",
+        doseTiming: recipe.doseTiming || "بعد الأكل",
+        doseDuration: recipe.doseDuration || "",
+        instructions: recipe.instructions || "",
+        warnings: Array.isArray(recipe.warnings) ? recipe.warnings : [],
+        pictograms: recipe.pictograms || { morning: true, noon: false, evening: true, bedtime: false },
+        expiryDate: recipe.expiryDate || "",
+        prescriptionNo: recipe.prescriptionNo || "",
+        isPinnedTemplate: true,
+        source: "juleb-pos",
+        updatedAt: Date.now()
+    };
+
+    const mergedPinned = mergePinnedRecipeLists(existing.pinnedRecipes || [], [cleanRecipe], true);
+
+    let customMeds = existing.customMedicines || [];
+    if (cleanRecipe.gtin || cleanRecipe.barcode) {
+        customMeds = mergeCustomMedicines(customMeds, [{
+            id: `juleb_${cleanRecipe.id}`,
+            gtin: cleanRecipe.gtin || cleanRecipe.barcode,
+            nameAr: "",
+            nameEn: cleanRecipe.medicineName,
+            form: cleanRecipe.doseForm
+        }]);
+    }
+
+    const updated = {
+        ...existing,
+        updatedAt: Date.now(),
+        pinnedRecipes: mergedPinned,
+        customMedicines: customMeds
+    };
+
+    const savedToServer = await writeServerLabelData(settings, updated);
+    return { ok: true, savedToServer, recipe: cleanRecipe, data: updated };
+}
+
+async function handlePrintLabelImages(payload = {}) {
+    const settings = await getSettings();
+    const body = JSON.stringify({
+        images: Array.isArray(payload.images) ? payload.images : (payload.image ? [payload.image] : []),
+        image: payload.image || (Array.isArray(payload.images) ? payload.images[0] : ""),
+        width_mm: Number(payload.width_mm) || 101.6,
+        height_mm: Number(payload.height_mm) || 50.8,
+        printer: payload.printer || undefined
+    });
+
+    const targets = [`${settings.printServerUrl}/print_image`, `${settings.serverUrl}/api/label/print_image`];
+    let lastErr = "خادم الطباعة غير متصل";
+    for (const url of targets) {
+        try {
+            const res = await fetchJsonWithTimeout(url, {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body
+            }, 8000);
+            if (res.ok && res.data && res.data.success) {
+                return { ok: true, printer: res.data.printer || "", message: res.data.message || "تمت الطباعة" };
+            }
+            if (res.data && res.data.message) lastErr = res.data.message;
+        } catch (err) {
+            lastErr = err.message;
+        }
+    }
+    return { ok: false, error: lastErr };
 }
 
 async function handleGetPosContext(payload = {}) {
@@ -604,6 +847,21 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
                 break;
             case "SAVE_SETTINGS":
                 sendResponse({ ok: true, settings: await saveSettings(msg.payload || {}) });
+                break;
+            case "SYNC_LABEL_DATA":
+                sendResponse(await handleSyncLabelData(msg.payload || {}));
+                break;
+            case "GET_LABEL_DATA":
+                sendResponse(await handleGetLabelData());
+                break;
+            case "SAVE_PINNED_RECIPE":
+                sendResponse(await handleSavePinnedRecipe(msg.payload || {}));
+                break;
+            case "PRINT_LABEL_IMAGES":
+                sendResponse(await handlePrintLabelImages(msg.payload || {}));
+                break;
+            case "GET_PRINTER_STATUS":
+                sendResponse(await handleGetPrinterStatus());
                 break;
             default:
                 sendResponse({ ok: false, error: `Unknown message type: ${msg.type}` });

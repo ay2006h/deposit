@@ -8,41 +8,60 @@ function sendBg(type, payload = {}) {
 
 async function initPopup() {
     const statusBadge = document.getElementById("serverStatusBadge");
+    const printerBadge = document.getElementById("printerStatusBadge");
     const sessionCard = document.getElementById("sessionInfoCard");
     const serverUrlInput = document.getElementById("serverUrlInput");
+    const printServerUrlInput = document.getElementById("printServerUrlInput");
     const depositUrlInput = document.getElementById("depositAppUrlInput");
+    const labelUrlInput = document.getElementById("labelAppUrlInput");
     const autoOpenChk = document.getElementById("autoPromptOpenChk");
     const saveMsg = document.getElementById("saveMsg");
 
-    const [settingsRes, ctxRes] = await Promise.all([
+    const [settingsRes, ctxRes, labelRes] = await Promise.all([
         sendBg("GET_SETTINGS"),
-        sendBg("GET_POS_CONTEXT")
+        sendBg("GET_POS_CONTEXT"),
+        sendBg("GET_LABEL_DATA")
     ]);
 
     if (settingsRes.ok && settingsRes.settings) {
         serverUrlInput.value = settingsRes.settings.serverUrl;
+        printServerUrlInput.value = settingsRes.settings.printServerUrl || "http://127.0.0.1:9123";
         depositUrlInput.value = settingsRes.settings.depositAppUrl;
+        labelUrlInput.value = settingsRes.settings.labelAppUrl || "https://label.ahesolu.com";
         autoOpenChk.checked = settingsRes.settings.autoPromptOpen !== false;
     }
 
     if (ctxRes.ok && ctxRes.serverOnline) {
         statusBadge.className = "badge ok";
-        statusBadge.textContent = "السيرفر متصل";
+        statusBadge.textContent = "8080 متصل";
     } else {
         statusBadge.className = "badge err";
-        statusBadge.textContent = "السيرفر غير متصل";
+        statusBadge.textContent = "8080 مغلق";
+    }
+
+    if (labelRes && labelRes.printerOnline) {
+        printerBadge.className = "badge ok";
+        printerBadge.textContent = "9123 متصل";
+    } else {
+        printerBadge.className = "badge err";
+        printerBadge.textContent = "9123 مغلق";
     }
 
     const currency = (ctxRes && ctxRes.currencySymbol) || "ج.م";
+    const pinnedCount = (labelRes && labelRes.data && Array.isArray(labelRes.data.pinnedRecipes))
+        ? labelRes.data.pinnedRecipes.length
+        : 0;
+    const printerName = (labelRes && labelRes.activePrinter) || "غير محددة";
+
+    let infoHtml = "";
     if (ctxRes && ctxRes.activeSession) {
         const s = ctxRes.activeSession;
-        sessionCard.innerHTML = `
-            <div><strong>جلسة مفتوحة مسجّلة:</strong> ${s.posSessionName || "POS"}</div>
-            <div>كاش البداية: <strong>${Number(s.openingCash || 0).toFixed(2)} ${currency}</strong> (${s.date || ""} ${s.time || ""})</div>
-        `;
+        infoHtml += `<div><strong>جلسة مفتوحة:</strong> ${s.posSessionName || "POS"} — افتتاحي <strong>${Number(s.openingCash || 0).toFixed(2)} ${currency}</strong></div>`;
     } else {
-        sessionCard.innerHTML = `<div>لا توجد جلسة مفتوحة مسجّلة حالياً.</div>`;
+        infoHtml += `<div>لا توجد جلسة مفتوحة مسجّلة حالياً.</div>`;
     }
+    infoHtml += `<div><strong>الطابعة:</strong> ${printerName} | <strong>الوصفات المثبتة:</strong> ${pinnedCount}</div>`;
+    sessionCard.innerHTML = infoHtml;
 
     const sendToActiveTab = async (type) => {
         const tabs = await chrome.tabs.query({ active: true, currentWindow: true });
@@ -55,17 +74,25 @@ async function initPopup() {
         chrome.tabs.sendMessage(tab.id, { type }, () => window.close());
     };
 
+    document.getElementById("btnLabelModal").addEventListener("click", () => sendToActiveTab("TRIGGER_LABEL_MODAL"));
+    document.getElementById("btnExportModal").addEventListener("click", () => sendToActiveTab("TRIGGER_EXPORT_MODAL"));
     document.getElementById("btnOpenPosModal").addEventListener("click", () => sendToActiveTab("TRIGGER_OPEN_MODAL"));
     document.getElementById("btnClosePosModal").addEventListener("click", () => sendToActiveTab("TRIGGER_CLOSE_MODAL"));
+    document.getElementById("btnToggleToolbar").addEventListener("click", () => sendToActiveTab("TOGGLE_TOOLBAR_VISIBILITY"));
+
     document.getElementById("btnOpenDepositSite").addEventListener("click", () => {
-        const url = depositUrlInput.value.trim() || "https://deposit-rust-three.vercel.app/";
-        chrome.tabs.create({ url });
+        chrome.tabs.create({ url: depositUrlInput.value.trim() || "https://deposit-rust-three.vercel.app/" });
+    });
+    document.getElementById("btnOpenLabelSite").addEventListener("click", () => {
+        chrome.tabs.create({ url: labelUrlInput.value.trim() || "https://label.ahesolu.com" });
     });
 
     document.getElementById("btnSaveSettings").addEventListener("click", async () => {
         const res = await sendBg("SAVE_SETTINGS", {
             serverUrl: serverUrlInput.value,
+            printServerUrl: printServerUrlInput.value,
             depositAppUrl: depositUrlInput.value,
+            labelAppUrl: labelUrlInput.value,
             autoPromptOpen: autoOpenChk.checked
         });
         if (res.ok) {
@@ -73,7 +100,9 @@ async function initPopup() {
             saveMsg.textContent = "تم حفظ الإعدادات.";
             const ping = await sendBg("PING_SERVER");
             statusBadge.className = ping.ok ? "badge ok" : "badge err";
-            statusBadge.textContent = ping.ok ? "السيرفر متصل" : "السيرفر غير متصل";
+            statusBadge.textContent = ping.ok ? "8080 متصل" : "8080 مغلق";
+            printerBadge.className = ping.printOk ? "badge ok" : "badge err";
+            printerBadge.textContent = ping.printOk ? "9123 متصل" : "9123 مغلق";
         }
     });
 }

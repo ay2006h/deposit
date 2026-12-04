@@ -2,11 +2,11 @@
 <html lang="ar" dir="rtl">
 <head>
     <meta charset="UTF-8">
-    <title>ربط جوليب بنظام الصيدلية المالي</title>
+    <title>ربط جوليب × الصيدلية × الملصقات</title>
     <style>
         * { box-sizing: border-box; font-family: "Cairo", "Tajawal", "Segoe UI", Tahoma, sans-serif; }
         body {
-            width: 340px;
+            width: 360px;
             margin: 0;
             padding: 14px;
             background: #0f172a;
@@ -19,17 +19,19 @@
             justify-content: space-between;
             padding-bottom: 10px;
             border-bottom: 1px solid rgba(148, 163, 184, 0.2);
-            margin-bottom: 12px;
+            margin-bottom: 10px;
+            gap: 8px;
         }
         .title {
             margin: 0;
-            font-size: 15px;
+            font-size: 14px;
             font-weight: 800;
             color: #34d399;
         }
+        .badges { display: flex; gap: 6px; flex-wrap: wrap; }
         .badge {
             display: inline-block;
-            padding: 3px 9px;
+            padding: 3px 8px;
             border-radius: 999px;
             font-size: 11px;
             font-weight: 700;
@@ -42,29 +44,31 @@
             border-radius: 10px;
             padding: 10px 12px;
             margin-bottom: 10px;
-            font-size: 12.5px;
+            font-size: 12px;
+            line-height: 1.6;
         }
-        .btn-row { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; }
+        .btn-row { display: flex; gap: 7px; flex-wrap: wrap; margin-bottom: 8px; }
         button {
-            flex: 1 1 45%;
-            padding: 8px 10px;
+            flex: 1 1 46%;
+            padding: 8px 9px;
             border-radius: 8px;
             border: none;
-            font-size: 12.5px;
+            font-size: 12px;
             font-weight: 700;
             cursor: pointer;
         }
         .btn-primary { background: #10b981; color: #ffffff; }
+        .btn-accent { background: #0284c7; color: #ffffff; }
         .btn-secondary { background: #334155; color: #e2e8f0; border: 1px solid rgba(148, 163, 184, 0.25); }
-        label { display: block; font-size: 11.5px; color: #94a3b8; margin-bottom: 4px; margin-top: 8px; }
+        label { display: block; font-size: 11px; color: #94a3b8; margin-bottom: 3px; margin-top: 7px; }
         input[type="text"] {
             width: 100%;
-            padding: 7px 9px;
+            padding: 6px 8px;
             border-radius: 7px;
             border: 1px solid rgba(148, 163, 184, 0.3);
             background: #020617;
             color: #f8fafc;
-            font-size: 12px;
+            font-size: 11.5px;
             direction: ltr;
         }
         .chk {
@@ -72,7 +76,7 @@
             align-items: center;
             gap: 6px;
             margin-top: 8px;
-            font-size: 12px;
+            font-size: 11.5px;
             color: #cbd5e1;
             cursor: pointer;
         }
@@ -81,28 +85,45 @@
 </head>
 <body>
     <div class="header">
-        <h1 class="title">ربط جوليب × الصيدلية</h1>
-        <span class="badge err" id="serverStatusBadge">جاري الفحص...</span>
+        <h1 class="title">الصيدلية الموحّد × جوليب</h1>
+        <div class="badges">
+            <span class="badge err" id="serverStatusBadge">8080: فحص...</span>
+            <span class="badge err" id="printerStatusBadge">9123: فحص...</span>
+        </div>
     </div>
 
     <div class="card" id="sessionInfoCard">
-        <div>جاري تحميل حالة الجلسة...</div>
+        <div>جاري تحميل حالة الجلسة والطابعة...</div>
     </div>
 
     <div class="btn-row">
-        <button class="btn-primary" id="btnOpenPosModal">عدّ كاش الفتح</button>
-        <button class="btn-secondary" id="btnClosePosModal">عدّ وتسوية الغلق</button>
+        <button class="btn-accent" id="btnLabelModal">🏷️ طباعة ملصقات السلة</button>
+        <button class="btn-primary" id="btnExportModal">📊 تصدير المنتجات Excel</button>
     </div>
     <div class="btn-row">
-        <button class="btn-secondary" id="btnOpenDepositSite">فتح موقع الصيدلية (deposit)</button>
+        <button class="btn-secondary" id="btnOpenPosModal">💰 عدّ كاش الفتح</button>
+        <button class="btn-secondary" id="btnClosePosModal">🔒 عدّ وتسوية الغلق</button>
+    </div>
+    <div class="btn-row">
+        <button class="btn-secondary" id="btnToggleToolbar">👁️ إظهار / إخفاء الشريط</button>
+    </div>
+    <div class="btn-row">
+        <button class="btn-secondary" id="btnOpenDepositSite">موقع الحسابات (deposit)</button>
+        <button class="btn-secondary" id="btnOpenLabelSite">موقع الملصقات (label)</button>
     </div>
 
     <div class="card">
-        <label for="serverUrlInput">رابط السيرفر المحلي</label>
+        <label for="serverUrlInput">رابط سيرفر المزامنة (8080)</label>
         <input type="text" id="serverUrlInput" value="http://127.0.0.1:8080">
+
+        <label for="printServerUrlInput">رابط سيرفر الطباعة (9123)</label>
+        <input type="text" id="printServerUrlInput" value="http://127.0.0.1:9123">
 
         <label for="depositAppUrlInput">رابط موقع نظام الصيدلية</label>
         <input type="text" id="depositAppUrlInput" value="https://deposit-rust-three.vercel.app/">
+
+        <label for="labelAppUrlInput">رابط موقع طباعة الملصقات</label>
+        <input type="text" id="labelAppUrlInput" value="https://label.ahesolu.com">
 
         <label class="chk">
             <input type="checkbox" id="autoPromptOpenChk" checked>

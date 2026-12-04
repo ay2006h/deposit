@@ -20,6 +20,8 @@ DB_TMP_FILE = os.path.join(DATA_DIR, "pharmacy_db.tmp.json")
 DB_BACKUP_FILE = os.path.join(DATA_DIR, "pharmacy_db.backup.json")
 POS_SESSION_FILE = os.path.join(DATA_DIR, "pos_sessions.json")
 POS_SESSION_TMP_FILE = os.path.join(DATA_DIR, "pos_sessions.tmp.json")
+LABEL_RECIPES_FILE = os.path.join(DATA_DIR, "label_recipes.json")
+LABEL_RECIPES_TMP_FILE = os.path.join(DATA_DIR, "label_recipes.tmp.json")
 
 os.makedirs(DATA_DIR, exist_ok=True)
 
@@ -104,6 +106,38 @@ def write_pos_session(active_session, last_closed):
     return updated_at
 
 
+def read_label_recipes():
+    if not os.path.exists(LABEL_RECIPES_FILE):
+        return {"updatedAt": 0, "pinnedRecipes": [], "customMedicines": [], "printHistory": [], "settings": {}}
+    try:
+        with open(LABEL_RECIPES_FILE, "r", encoding="utf-8") as f:
+            parsed = json.load(f)
+        return {
+            "updatedAt": int(parsed.get("updatedAt") or 0),
+            "pinnedRecipes": parsed.get("pinnedRecipes") or [],
+            "customMedicines": parsed.get("customMedicines") or [],
+            "printHistory": parsed.get("printHistory") or [],
+            "settings": parsed.get("settings") or {},
+        }
+    except Exception:
+        return {"updatedAt": 0, "pinnedRecipes": [], "customMedicines": [], "printHistory": [], "settings": {}}
+
+
+def write_label_recipes(payload):
+    updated_at = int(time.time() * 1000)
+    envelope = {
+        "updatedAt": updated_at,
+        "pinnedRecipes": payload.get("pinnedRecipes") if isinstance(payload.get("pinnedRecipes"), list) else [],
+        "customMedicines": payload.get("customMedicines") if isinstance(payload.get("customMedicines"), list) else [],
+        "printHistory": payload.get("printHistory") if isinstance(payload.get("printHistory"), list) else [],
+        "settings": payload.get("settings") if isinstance(payload.get("settings"), dict) else {},
+    }
+    with open(LABEL_RECIPES_TMP_FILE, "w", encoding="utf-8") as f:
+        json.dump(envelope, f, ensure_ascii=False, indent=2)
+    os.replace(LABEL_RECIPES_TMP_FILE, LABEL_RECIPES_FILE)
+    return updated_at
+
+
 class PharmacyRequestHandler(SimpleHTTPRequestHandler):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, directory=ROOT_DIR, **kwargs)
@@ -141,6 +175,10 @@ class PharmacyRequestHandler(SimpleHTTPRequestHandler):
         if parsed.path == "/api/pos/session":
             pos = read_pos_session()
             self.send_json(200, {"ok": True, "updatedAt": pos["updatedAt"], "activeSession": pos["activeSession"], "lastClosed": pos["lastClosed"]})
+            return
+        if parsed.path == "/api/label/recipes":
+            lbl = read_label_recipes()
+            self.send_json(200, {"ok": True, **lbl})
             return
         if parsed.path == "/api/state":
             db = read_db()
@@ -181,6 +219,22 @@ class PharmacyRequestHandler(SimpleHTTPRequestHandler):
             last_closed = payload if isinstance(payload, dict) and payload else None
             updated_at = write_pos_session(None, last_closed)
             self.send_json(200, {"ok": True, "updatedAt": updated_at})
+            return
+        if parsed.path == "/api/label/recipes":
+            length = int(self.headers.get("Content-Length", "0"))
+            if length > 20 * 1024 * 1024:
+                self.send_json(413, {"ok": False, "error": "Payload too large"})
+                return
+            raw_body = self.rfile.read(length).decode("utf-8").strip()
+            try:
+                payload = json.loads(raw_body) if raw_body else {}
+                if not isinstance(payload, dict):
+                    self.send_json(400, {"ok": False, "error": "Invalid JSON object"})
+                    return
+                updated_at = write_label_recipes(payload)
+                self.send_json(200, {"ok": True, "updatedAt": updated_at})
+            except Exception as err:
+                self.send_json(500, {"ok": False, "error": str(err)})
             return
         if parsed.path == "/api/state":
             length = int(self.headers.get("Content-Length", "0"))
