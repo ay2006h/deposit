@@ -2,12 +2,14 @@
 # Runs without Node.js or Python using .NET HttpListener on port 8080
 
 $ErrorActionPreference = "Stop"
-$Port = 8080
+$Port = if ($env:PORT) { [int]$env:PORT } else { 8080 }
 $RootDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $DataDir = Join-Path $RootDir "data"
 $DbFile = Join-Path $DataDir "pharmacy_db.json"
 $DbTmpFile = Join-Path $DataDir "pharmacy_db.tmp.json"
 $DbBackupFile = Join-Path $DataDir "pharmacy_db.backup.json"
+$PosSessionFile = Join-Path $DataDir "pos_sessions.json"
+$PosSessionTmpFile = Join-Path $DataDir "pos_sessions.tmp.json"
 $Utf8NoBom = New-Object System.Text.UTF8Encoding($false)
 
 if (-not (Test-Path $DataDir)) {
@@ -54,6 +56,27 @@ function Read-DbEnvelope {
     return @{ exists = $false; updatedAt = 0; rawJson = "null" }
 }
 
+function Read-RequestBodyUtf8($Request) {
+    $Reader = New-Object System.IO.StreamReader($Request.InputStream, $Utf8NoBom)
+    $Body = $Reader.ReadToEnd()
+    $Reader.Close()
+    if ($null -eq $Body) { return "" }
+    return $Body.Trim()
+}
+
+function Read-PosSessionRaw {
+    if (Test-Path $PosSessionFile) {
+        try {
+            $Raw = [System.IO.File]::ReadAllText($PosSessionFile, $Utf8NoBom).Trim()
+            if (-not [string]::IsNullOrWhiteSpace($Raw)) {
+                $null = $Raw | ConvertFrom-Json
+                return $Raw
+            }
+        } catch {}
+    }
+    return $null
+}
+
 $Listener = New-Object System.Net.HttpListener
 $Listener.Prefixes.Add("http://localhost:$Port/")
 $Listener.Prefixes.Add("http://127.0.0.1:$Port/")
@@ -94,7 +117,58 @@ try {
         $PathName = [System.Uri]::UnescapeDataString($Req.Url.AbsolutePath)
 
         if ($PathName -eq "/api/ping" -and $Req.HttpMethod -eq "GET") {
-            Send-JsonResponse $Res 200 "{`"ok`":true,`"port`":$Port}"
+            Send-JsonResponse $Res 200 "{`"ok`":true,`"port`":$Port,`"posBridge`":true}"
+            continue
+        }
+
+        if ($PathName -eq "/api/pos/session" -and $Req.HttpMethod -eq "GET") {
+            $PosRaw = Read-PosSessionRaw
+            if ($null -ne $PosRaw -and $PosRaw.StartsWith("{")) {
+                $Json = "{`"ok`":true," + $PosRaw.Substring(1)
+            } else {
+                $Json = "{`"ok`":true,`"updatedAt`":0,`"activeSession`":null,`"lastClosed`":null}"
+            }
+            Send-JsonResponse $Res 200 $Json
+            continue
+        }
+
+        if ($PathName -eq "/api/pos/session-open" -and $Req.HttpMethod -eq "POST") {
+            try {
+                $Trimmed = Read-RequestBodyUtf8 $Req
+                if ([string]::IsNullOrWhiteSpace($Trimmed)) {
+                    Send-JsonResponse $Res 400 "{`"ok`":false,`"error`":`"Empty body`"}"
+                    continue
+                }
+                $null = $Trimmed | ConvertFrom-Json
+                $NowMs = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+                $OutJson = "{`"updatedAt`":$NowMs,`"activeSession`":$Trimmed,`"lastClosed`":null}"
+                [System.IO.File]::WriteAllText($PosSessionTmpFile, $OutJson, $Utf8NoBom)
+                Move-Item -Path $PosSessionTmpFile -Destination $PosSessionFile -Force
+                Send-JsonResponse $Res 200 "{`"ok`":true,`"updatedAt`":$NowMs}"
+            } catch {
+                $ErrMsg = ($_.Exception.Message -replace '"', '\"')
+                Send-JsonResponse $Res 500 "{`"ok`":false,`"error`":`"$ErrMsg`"}"
+            }
+            continue
+        }
+
+        if ($PathName -eq "/api/pos/session-close" -and $Req.HttpMethod -eq "POST") {
+            try {
+                $Trimmed = Read-RequestBodyUtf8 $Req
+                $LastClosedRaw = "null"
+                if (-not [string]::IsNullOrWhiteSpace($Trimmed)) {
+                    $null = $Trimmed | ConvertFrom-Json
+                    $LastClosedRaw = $Trimmed
+                }
+                $NowMs = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+                $OutJson = "{`"updatedAt`":$NowMs,`"activeSession`":null,`"lastClosed`":$LastClosedRaw}"
+                [System.IO.File]::WriteAllText($PosSessionTmpFile, $OutJson, $Utf8NoBom)
+                Move-Item -Path $PosSessionTmpFile -Destination $PosSessionFile -Force
+                Send-JsonResponse $Res 200 "{`"ok`":true,`"updatedAt`":$NowMs}"
+            } catch {
+                $ErrMsg = ($_.Exception.Message -replace '"', '\"')
+                Send-JsonResponse $Res 500 "{`"ok`":false,`"error`":`"$ErrMsg`"}"
+            }
             continue
         }
 

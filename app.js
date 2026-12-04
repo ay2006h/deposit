@@ -173,6 +173,7 @@ function normalizeStateStructure(targetState) {
     targetState.settings.allowCustodyFromDrawer = Boolean(targetState.settings.allowCustodyFromDrawer);
 
     if (!targetState.activityLogs) targetState.activityLogs = [];
+    if (!targetState.posSessions) targetState.posSessions = [];
     if (!targetState.theme) targetState.theme = "dark";
 
     if (!targetState.users || targetState.users.length === 0) {
@@ -1746,6 +1747,9 @@ function renderCashReconciliation() {
                </button>`;
 
         const timeHtml = r.time ? `<br><span style="font-size: 11px; color: var(--text-muted); font-family: var(--font-num);">${escapeHtml(r.time)}</span>` : '';
+        const sourceBadgeHtml = r.source === "juleb-pos"
+            ? `<br><span class="status-badge status-cyan" style="font-size: 10px; padding: 1px 6px; margin-top: 3px; display: inline-block;">جوليب POS</span>`
+            : '';
 
         html += `
             <tr>
@@ -1754,7 +1758,7 @@ function renderCashReconciliation() {
                 <td class="font-number">${formatNumber(r.drawerCash)} ${escapeHtml(state.settings.currencySymbol)}</td>
                 <td class="font-number ${diffColorClass}">${diffPrefix}${formatNumber(r.difference)} ${escapeHtml(state.settings.currencySymbol)}</td>
                 <td><span class="status-badge ${badgeClass}">${escapeHtml(r.status)}</span></td>
-                <td class="font-bold">${escapeHtml(r.performedBy || 'غير معروف')}</td>
+                <td class="font-bold">${escapeHtml(r.performedBy || 'غير معروف')}${sourceBadgeHtml}</td>
                 <td style="max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;" title="${escapeHtml(r.notes || '')}">
                     ${r.notes ? escapeHtml(r.notes) : '<span class="text-muted">-</span>'}
                 </td>

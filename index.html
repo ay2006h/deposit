@@ -1436,38 +1436,39 @@
                         <div class="guide-module-card">
                             <div class="guide-step-header">
                                 <span class="guide-step-num">⬇</span>
-                                <span class="guide-module-title">سيرفر المزامنة (ويندوز) — الأساسي</span>
+                                <span class="guide-module-title">سيرفر المزامنة + التشغيل التلقائي</span>
                             </div>
-                            <p class="text-muted" style="font-size: 12.5px; margin: 0;">ملف واحد يعمل مباشرة على أي ويندوز 10/11 بدون تثبيت أي برامج.</p>
+                            <p class="text-muted" style="font-size: 12.5px; margin: 0;">ملف واحد يعمل تلقائياً في الخلفية مع كل تشغيل للويندوز ويدعم الربط مع نقطة بيع جوليب.</p>
                             <a class="btn btn-primary btn-block" href="downloads/Pharmacy_Local_Server.bat" download="Pharmacy_Local_Server.bat">تحميل Pharmacy_Local_Server.bat</a>
                         </div>
                         <div class="guide-module-card">
                             <div class="guide-step-header">
-                                <span class="guide-step-num">⚙</span>
-                                <span class="guide-module-title">التشغيل التلقائي مع الويندوز (اختياري)</span>
+                                <span class="guide-step-num">🧩</span>
+                                <span class="guide-module-title">إضافة ربط نقطة بيع جوليب (Juleb POS)</span>
                             </div>
-                            <p class="text-muted" style="font-size: 12.5px; margin: 0;">يجعل السيرفر يعمل في الخلفية تلقائياً مع كل تشغيل للجهاز وبدون نافذة. شغّله مرة أخرى للإلغاء.</p>
-                            <a class="btn btn-secondary btn-block" href="downloads/Pharmacy_AutoStart_Setup.bat" download="Pharmacy_AutoStart_Setup.bat">تحميل Pharmacy_AutoStart_Setup.bat</a>
+                            <p class="text-muted" style="font-size: 12.5px; margin: 0;">إضافة Chrome/Edge لعدّ النقود عند فتح نقطة البيع وغلق الجلسة وسحب مبيعات الكاش تلقائياً.</p>
+                            <a class="btn btn-secondary btn-block" href="downloads/Juleb_POS_Extension.zip" download="Juleb_POS_Extension.zip">تحميل Juleb_POS_Extension.zip</a>
                         </div>
                         <div class="guide-module-card">
                             <div class="guide-step-header">
                                 <span class="guide-step-num">📄</span>
-                                <span class="guide-module-title">ملف الشرح + نسخة Node.js</span>
+                                <span class="guide-module-title">ملف الشرح + أدوات إضافية</span>
                             </div>
-                            <p class="text-muted" style="font-size: 12.5px; margin: 0;">ملف شرح عربي لطريقة التشغيل، ونسخة بديلة للسيرفر لمن لديه Node.js مثبت.</p>
+                            <p class="text-muted" style="font-size: 12.5px; margin: 0;">ملف شرح عربي لطريقة التشغيل والربط، ونسخة Node.js، ومثبت التشغيل التلقائي المنفصل.</p>
                             <div style="display: flex; gap: 8px; flex-wrap: wrap;">
                                 <a class="btn btn-secondary btn-sm" href="downloads/README_Run_Guide.txt" download="اقرأني_طريقة_التشغيل.txt">ملف الشرح</a>
                                 <a class="btn btn-secondary btn-sm" href="downloads/Pharmacy_Node_Server.js" download="Pharmacy_Node_Server.js">نسخة Node.js</a>
+                                <a class="btn btn-secondary btn-sm" href="downloads/Pharmacy_AutoStart_Setup.bat" download="Pharmacy_AutoStart_Setup.bat">أداة التشغيل التلقائي</a>
                             </div>
                         </div>
                     </div>
 
-                    <h4 class="font-bold mt-15 text-primary" style="font-size: 14px;">خطوات التشغيل:</h4>
+                    <h4 class="font-bold mt-15 text-primary" style="font-size: 14px;">خطوات التشغيل والربط مع جوليب:</h4>
                     <ul class="guide-module-list mt-10">
                         <li><strong>1.</strong> أنشئ مجلداً ثابتاً على جهاز الصيدلية (مثل <code>D:\PharmacyServer</code>) وضع بداخله ملف <code>Pharmacy_Local_Server.bat</code> بعد تحميله.</li>
-                        <li><strong>2.</strong> اضغط على الملف مرتين. إذا ظهر تحذير <strong>Windows SmartScreen</strong> اضغط <strong>More info</strong> ثم <strong>Run anyway</strong>. ستظهر نافذة مكتوب فيها <code>ACTIVE</code> — اتركها مفتوحة (يمكن تصغيرها).</li>
+                        <li><strong>2.</strong> اضغط على الملف مرتين. إذا ظهر تحذير <strong>Windows SmartScreen</strong> اضغط <strong>More info</strong> ثم <strong>Run anyway</strong>. سيقوم تلقائياً بتشغيل السيرفر في الخلفية وتفعيل <strong>التشغيل التلقائي مع الويندوز</strong> (لإلغائه لاحقاً شغّله بـ <code>--disable-autostart</code>).</li>
                         <li><strong>3.</strong> افتح موقع الصيدلية من أي متصفح على نفس الجهاز، وسيتحول المؤشر بأعلى الصفحة إلى اللون الأخضر <strong>(متصل بالسيرفر المشترك)</strong>.</li>
-                        <li><strong>4. (اختياري)</strong> ضع ملف <code>Pharmacy_AutoStart_Setup.bat</code> في نفس المجلد وشغّله مرة واحدة ليعمل السيرفر تلقائياً مع كل تشغيل للويندوز.</li>
+                        <li><strong>4. (لربط نقطة بيع جوليب):</strong> حمّل ملف <code>Juleb_POS_Extension.zip</code> وفك ضغطه، ثم افتح <code>chrome://extensions</code> (أو <code>edge://extensions</code>)، فعّل <strong>Developer mode</strong> واضغط <strong>Load unpacked</strong> واختر مجلد الإضافة.</li>
                         <li><strong>مكان البيانات:</strong> تُحفظ كل البيانات في <code>PharmacyData\pharmacy_db.json</code> داخل نفس المجلد مع نسخة احتياطية تلقائية <code>pharmacy_db.backup.json</code>. انسخ هذا المجلد دورياً على فلاشة أو Google Drive.</li>
                         <li><strong>عند إغلاق السيرفر:</strong> يعمل الموقع بشكل طبيعي ويحفظ داخل المتصفح فقط (المؤشر أصفر)، وعند تشغيل السيرفر مرة أخرى تتم المزامنة تلقائياً.</li>
                         <li><strong>المتصفحات المدعومة:</strong> Chrome و Edge و Firefox و Brave. (متصفح Safari قد يمنع الاتصال بالسيرفر المحلي). المنفذ المستخدم هو <code>8080</code>.</li>

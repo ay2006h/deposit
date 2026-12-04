@@ -27,6 +27,14 @@
       ]
     },
     {
+      "source": "/downloads/(.*)\\.zip",
+      "headers": [
+        { "key": "Content-Type", "value": "application/zip" },
+        { "key": "Content-Disposition", "value": "attachment" },
+        { "key": "Cache-Control", "value": "no-cache" }
+      ]
+    },
+    {
       "source": "/(index.html|app.js|style.css)",
       "headers": [
         { "key": "Cache-Control", "value": "no-cache" }

@@ -18,6 +18,8 @@ DATA_DIR = os.path.join(ROOT_DIR, "data")
 DB_FILE = os.path.join(DATA_DIR, "pharmacy_db.json")
 DB_TMP_FILE = os.path.join(DATA_DIR, "pharmacy_db.tmp.json")
 DB_BACKUP_FILE = os.path.join(DATA_DIR, "pharmacy_db.backup.json")
+POS_SESSION_FILE = os.path.join(DATA_DIR, "pos_sessions.json")
+POS_SESSION_TMP_FILE = os.path.join(DATA_DIR, "pos_sessions.tmp.json")
 
 os.makedirs(DATA_DIR, exist_ok=True)
 
@@ -74,6 +76,34 @@ def write_db(state_obj):
     return updated_at
 
 
+def read_pos_session():
+    if not os.path.exists(POS_SESSION_FILE):
+        return {"updatedAt": 0, "activeSession": None, "lastClosed": None}
+    try:
+        with open(POS_SESSION_FILE, "r", encoding="utf-8") as f:
+            parsed = json.load(f)
+        return {
+            "updatedAt": int(parsed.get("updatedAt") or 0),
+            "activeSession": parsed.get("activeSession"),
+            "lastClosed": parsed.get("lastClosed"),
+        }
+    except Exception:
+        return {"updatedAt": 0, "activeSession": None, "lastClosed": None}
+
+
+def write_pos_session(active_session, last_closed):
+    updated_at = int(time.time() * 1000)
+    envelope = {
+        "updatedAt": updated_at,
+        "activeSession": active_session,
+        "lastClosed": last_closed,
+    }
+    with open(POS_SESSION_TMP_FILE, "w", encoding="utf-8") as f:
+        json.dump(envelope, f, ensure_ascii=False, indent=2)
+    os.replace(POS_SESSION_TMP_FILE, POS_SESSION_FILE)
+    return updated_at
+
+
 class PharmacyRequestHandler(SimpleHTTPRequestHandler):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, directory=ROOT_DIR, **kwargs)
@@ -105,6 +135,13 @@ class PharmacyRequestHandler(SimpleHTTPRequestHandler):
 
     def do_GET(self):
         parsed = urlparse(self.path)
+        if parsed.path == "/api/ping":
+            self.send_json(200, {"ok": True, "port": PORT, "posBridge": True})
+            return
+        if parsed.path == "/api/pos/session":
+            pos = read_pos_session()
+            self.send_json(200, {"ok": True, "updatedAt": pos["updatedAt"], "activeSession": pos["activeSession"], "lastClosed": pos["lastClosed"]})
+            return
         if parsed.path == "/api/state":
             db = read_db()
             qs = parse_qs(parsed.query)
@@ -122,6 +159,29 @@ class PharmacyRequestHandler(SimpleHTTPRequestHandler):
 
     def do_POST(self):
         parsed = urlparse(self.path)
+        if parsed.path in ("/api/pos/session-open", "/api/pos/session-close"):
+            length = int(self.headers.get("Content-Length", "0"))
+            if length > 20 * 1024 * 1024:
+                self.send_json(413, {"ok": False, "error": "Payload too large"})
+                return
+            raw_body = self.rfile.read(length).decode("utf-8").strip()
+            try:
+                payload = json.loads(raw_body) if raw_body else {}
+            except Exception as err:
+                self.send_json(400, {"ok": False, "error": str(err)})
+                return
+            if parsed.path == "/api/pos/session-open":
+                if not isinstance(payload, dict) or not payload:
+                    self.send_json(400, {"ok": False, "error": "Invalid session payload"})
+                    return
+                existing = read_pos_session()
+                updated_at = write_pos_session(payload, existing.get("lastClosed"))
+                self.send_json(200, {"ok": True, "updatedAt": updated_at})
+                return
+            last_closed = payload if isinstance(payload, dict) and payload else None
+            updated_at = write_pos_session(None, last_closed)
+            self.send_json(200, {"ok": True, "updatedAt": updated_at})
+            return
         if parsed.path == "/api/state":
             length = int(self.headers.get("Content-Length", "0"))
             if length > 20 * 1024 * 1024:

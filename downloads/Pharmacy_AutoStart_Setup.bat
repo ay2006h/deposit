@@ -27,7 +27,7 @@ if exist "%STARTUP_VBS%" (
 > "%STARTUP_VBS%" (
     echo Set WshShell = CreateObject^("WScript.Shell"^)
     echo WshShell.CurrentDirectory = "%~dp0"
-    echo WshShell.Run """%SERVER_BAT%""", 0, False
+    echo WshShell.Run """%SERVER_BAT%"" --silent", 0, False
 )
 
 wscript.exe "%STARTUP_VBS%"

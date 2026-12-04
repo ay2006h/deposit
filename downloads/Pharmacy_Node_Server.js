@@ -15,6 +15,8 @@ const DATA_DIR = path.join(ROOT_DIR, "PharmacyData");
 const DB_FILE = path.join(DATA_DIR, "pharmacy_db.json");
 const DB_TMP_FILE = path.join(DATA_DIR, "pharmacy_db.tmp.json");
 const DB_BACKUP_FILE = path.join(DATA_DIR, "pharmacy_db.backup.json");
+const POS_SESSION_FILE = path.join(DATA_DIR, "pos_sessions.json");
+const POS_SESSION_TMP_FILE = path.join(DATA_DIR, "pos_sessions.tmp.json");
 
 if (!fs.existsSync(DATA_DIR)) {
     fs.mkdirSync(DATA_DIR, { recursive: true });
@@ -82,6 +84,53 @@ function writeDatabaseEnvelope(stateObj) {
     return updatedAt;
 }
 
+function readPosSessionEnvelope() {
+    if (!fs.existsSync(POS_SESSION_FILE)) {
+        return { updatedAt: 0, activeSession: null, lastClosed: null };
+    }
+    try {
+        const parsed = JSON.parse(fs.readFileSync(POS_SESSION_FILE, "utf8"));
+        return {
+            updatedAt: Number(parsed.updatedAt) || 0,
+            activeSession: parsed.activeSession || null,
+            lastClosed: parsed.lastClosed || null
+        };
+    } catch (_) {
+        return { updatedAt: 0, activeSession: null, lastClosed: null };
+    }
+}
+
+function writePosSessionEnvelope(activeSession, lastClosed) {
+    const updatedAt = Date.now();
+    const serialized = JSON.stringify({ updatedAt, activeSession: activeSession || null, lastClosed: lastClosed || null }, null, 2);
+    fs.writeFileSync(POS_SESSION_TMP_FILE, serialized, "utf8");
+    fs.renameSync(POS_SESSION_TMP_FILE, POS_SESSION_FILE);
+    return updatedAt;
+}
+
+function readJsonBody(req, callback) {
+    let body = "";
+    let tooLarge = false;
+    req.on("data", chunk => {
+        body += chunk;
+        if (body.length > 20 * 1024 * 1024) {
+            tooLarge = true;
+            req.destroy();
+        }
+    });
+    req.on("end", () => {
+        if (tooLarge) {
+            callback(new Error("Payload too large"), null, 413);
+            return;
+        }
+        try {
+            callback(null, body.trim() ? JSON.parse(body) : {}, 200);
+        } catch (err) {
+            callback(err, null, 400);
+        }
+    });
+}
+
 const server = http.createServer((req, res) => {
     setCorsAndPnaHeaders(req, res);
     if (req.method === "OPTIONS") {
@@ -94,7 +143,39 @@ const server = http.createServer((req, res) => {
     const pathname = decodeURIComponent(parsedUrl.pathname);
 
     if (pathname === "/api/ping" && req.method === "GET") {
-        sendJson(req, res, 200, { ok: true, port: PORT });
+        sendJson(req, res, 200, { ok: true, port: PORT, posBridge: true });
+        return;
+    }
+
+    if (pathname === "/api/pos/session" && req.method === "GET") {
+        const pos = readPosSessionEnvelope();
+        sendJson(req, res, 200, { ok: true, updatedAt: pos.updatedAt, activeSession: pos.activeSession, lastClosed: pos.lastClosed });
+        return;
+    }
+
+    if (pathname === "/api/pos/session-open" && req.method === "POST") {
+        readJsonBody(req, (err, payload, status) => {
+            if (err || !payload || typeof payload !== "object") {
+                sendJson(req, res, status === 413 ? 413 : 400, { ok: false, error: err ? err.message : "Invalid JSON body" });
+                return;
+            }
+            const existing = readPosSessionEnvelope();
+            const updatedAt = writePosSessionEnvelope(payload, existing.lastClosed);
+            sendJson(req, res, 200, { ok: true, updatedAt });
+        });
+        return;
+    }
+
+    if (pathname === "/api/pos/session-close" && req.method === "POST") {
+        readJsonBody(req, (err, payload, status) => {
+            if (err) {
+                sendJson(req, res, status === 413 ? 413 : 400, { ok: false, error: err.message });
+                return;
+            }
+            const lastClosed = payload && Object.keys(payload).length > 0 ? payload : null;
+            const updatedAt = writePosSessionEnvelope(null, lastClosed);
+            sendJson(req, res, 200, { ok: true, updatedAt });
+        });
         return;
     }
 
