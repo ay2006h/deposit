@@ -18,6 +18,8 @@ async function initPopup() {
     const depositUrlInput = document.getElementById("depositAppUrlInput");
     const labelUrlInput = document.getElementById("labelAppUrlInput");
     const autoOpenChk = document.getElementById("autoPromptOpenChk");
+    const autoCloseChk = document.getElementById("autoPromptCloseChk");
+    const lockModeSelect = document.getElementById("posLockModeSelect");
     const saveMsg = document.getElementById("saveMsg");
 
     const [settingsRes, ctxRes, labelRes, updateRes] = await Promise.all([
@@ -33,6 +35,11 @@ async function initPopup() {
         depositUrlInput.value = settingsRes.settings.depositAppUrl;
         labelUrlInput.value = settingsRes.settings.labelAppUrl || "https://label.ahesolu.com";
         autoOpenChk.checked = settingsRes.settings.autoPromptOpen !== false;
+        if (autoCloseChk) autoCloseChk.checked = settingsRes.settings.autoPromptClose !== false;
+    }
+    if (lockModeSelect) {
+        const activeLockMode = (ctxRes && ctxRes.posLockMode) || (settingsRes.ok && settingsRes.settings && settingsRes.settings.posLockMode) || "daily";
+        lockModeSelect.value = ["daily", "shift", "unlimited"].includes(activeLockMode) ? activeLockMode : "daily";
     }
 
     if (ctxRes.ok && ctxRes.serverOnline) {
@@ -67,11 +74,15 @@ async function initPopup() {
     const verLabel = (updateRes && updateRes.runningVersion) ? `v${updateRes.runningVersion}` : "غير متصل";
 
     let infoHtml = "";
-    if (ctxRes && ctxRes.activeSession) {
-        const s = ctxRes.activeSession;
-        infoHtml += `<div><strong>جلسة مفتوحة:</strong> ${s.posSessionName || "POS"} — افتتاحي <strong>${Number(s.openingCash || 0).toFixed(2)} ${currency}</strong></div>`;
+    const activeOpen = (ctxRes && (ctxRes.activeOpening || ctxRes.activeSession)) || null;
+    if (activeOpen) {
+        infoHtml += `<div><strong>فتح مسجّل (قيد الوردية):</strong> ${activeOpen.date || ""} ${activeOpen.time || ""} — <strong>${Number(activeOpen.openingCash || 0).toFixed(2)} ${currency}</strong></div>`;
     } else {
         infoHtml += `<div>لا توجد جلسة مفتوحة مسجّلة حالياً.</div>`;
+    }
+    if (ctxRes && ctxRes.todayClosingRecon) {
+        const cr = ctxRes.todayClosingRecon;
+        infoHtml += `<div><strong>غلق اليوم:</strong> مسجّل (${cr.time || ""}) — كاش السيستم <strong>${Number(cr.systemCash || 0).toFixed(2)} ${currency}</strong> (${cr.status || ""})</div>`;
     }
     infoHtml += `<div><strong>السيرفر:</strong> ${verLabel} | <strong>الطابعة:</strong> ${printerName} | <strong>المثبتة:</strong> ${pinnedCount}</div>`;
     sessionCard.innerHTML = infoHtml;
@@ -107,7 +118,9 @@ async function initPopup() {
             printServerUrl: printServerUrlInput.value,
             depositAppUrl: depositUrlInput.value,
             labelAppUrl: labelUrlInput.value,
-            autoPromptOpen: autoOpenChk.checked
+            autoPromptOpen: autoOpenChk.checked,
+            autoPromptClose: autoCloseChk ? autoCloseChk.checked : true,
+            posLockMode: lockModeSelect ? lockModeSelect.value : "daily"
         });
         if (res.ok) {
             saveMsg.style.color = "#34d399";

@@ -30,10 +30,15 @@
         });
     }
 
+    function isNativeSyncActive() {
+        return document.documentElement && document.documentElement.dataset && document.documentElement.dataset.ahlNativeSync === "1";
+    }
+
     function readLocalLabelSnapshot() {
         const pinnedRecipes = safeJsonParse(localStorage.getItem("saudi_rx_pinned_history"), []);
         const printHistory = safeJsonParse(localStorage.getItem("saudi_rx_print_history"), []);
         const customMedicines = safeJsonParse(localStorage.getItem("saudi_medicine_custom_db"), []);
+        const defaultMedicineEdits = safeJsonParse(localStorage.getItem("saudi_medicine_default_edits"), {});
         const pharmacists = safeJsonParse(localStorage.getItem("ahl_pharmacists"), []);
 
         const settings = {
@@ -54,8 +59,10 @@
 
         return {
             pinnedRecipes: Array.isArray(pinnedRecipes) ? pinnedRecipes : [],
-            printHistory: Array.isArray(printHistory) ? printHistory.slice(0, 100) : [],
+            printHistory: Array.isArray(printHistory) ? printHistory.slice(0, 300) : [],
             customMedicines: Array.isArray(customMedicines) ? customMedicines : [],
+            defaultMedicineEdits: defaultMedicineEdits && typeof defaultMedicineEdits === "object" && !Array.isArray(defaultMedicineEdits) ? defaultMedicineEdits : {},
+            pharmacists: Array.isArray(pharmacists) ? pharmacists : [],
             settings
         };
     }
@@ -76,7 +83,7 @@
     }
 
     async function pushLabelSnapshotNow() {
-        if (isPulling) return;
+        if (isPulling || isNativeSyncActive()) return;
         const snapshot = readLocalLabelSnapshot();
         const res = await sendBg("SYNC_LABEL_DATA", snapshot);
         if (res && res.ok && res.data) {
@@ -93,6 +100,11 @@
     }
 
     async function checkUnifiedServerUpdate(force = false) {
+        if (isNativeSyncActive()) {
+            const existing = document.getElementById("pfs-label-update-banner");
+            if (existing) existing.remove();
+            return;
+        }
         const res = await sendBg("CHECK_SERVER_UPDATE", { force });
         if (!res || !res.ok) return;
 
@@ -139,7 +151,7 @@
     document.addEventListener("click", (e) => {
         const target = e.target;
         if (!target || typeof target.closest !== "function") return;
-        if (target.closest(".h-pin-btn, .p-unpin-btn, #directPrintBtn, #directPrintAllBtn, #saveSettingsBtn, #btnAddUnregistered_1, #btnAddUnregistered_2, #btnAddUnregistered_3, #saveMedicineModalBtn")) {
+        if (target.closest(".h-pin-btn, .p-unpin-btn, #directPrintBtn, #directPrintAllBtn, #btnSaveLabelSettings, #btnSubmitMed, #btnAddUnregistered_1, #btnAddUnregistered_2, #btnAddUnregistered_3")) {
             scheduleSync(650);
         }
     }, true);

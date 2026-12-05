@@ -13,10 +13,15 @@ exit /b
 $ErrorActionPreference = "Continue"
 try { [Console]::OutputEncoding = [System.Text.Encoding]::UTF8 } catch {}
 
-$serverVersion = "3.2.0"
+$serverId = "pharmacy-unified-server"
+$serverVersion = "3.3.0"
 $syncPort = if ($env:PFS_PORT_SYNC) { [int]$env:PFS_PORT_SYNC } else { 8080 }
 $printPort = if ($env:PFS_PORT_PRINT) { [int]$env:PFS_PORT_PRINT } else { 9123 }
-$versionManifestUrl = "https://deposit-rust-three.vercel.app/downloads/server_version.json"
+$versionManifestUrls = @(
+    "https://deposit-rust-three.vercel.app/downloads/server_version.json",
+    "https://label.ahesolu.com/downloads/server_version.json"
+)
+$versionManifestUrl = $versionManifestUrls[0]
 
 $cfgDir = Join-Path $env:APPDATA "Pharmacy_Unified_Server"
 if (-not (Test-Path $cfgDir)) { New-Item -ItemType Directory -Path $cfgDir -Force | Out-Null }
@@ -107,17 +112,32 @@ if ($env:PFS_UNIFIED_DAEMON -ne "1") {
 
     $launchDir = if ($env:PFS_LAUNCH_DIR) { $env:PFS_LAUNCH_DIR.TrimEnd('\') } else { (Get-Location).Path }
     $legacyDataDir = Join-Path $launchDir "data"
-    $resolvedDataDir = if (Test-Path (Join-Path $legacyDataDir "pharmacy_db.json")) { $legacyDataDir } else { Join-Path $launchDir "PharmacyData" }
-    if (-not (Test-Path $resolvedDataDir)) { New-Item -ItemType Directory -Path $resolvedDataDir -Force | Out-Null }
+    $launchPharmacyDataDir = Join-Path $launchDir "PharmacyData"
 
     $existingPrinter = ""
+    $existingDataDir = ""
     if (Test-Path $configFile) {
         try {
             $oldCfg = Get-Content $configFile -Raw -Encoding UTF8 | ConvertFrom-Json
             if ($oldCfg -and $oldCfg.printer) { $existingPrinter = [string]$oldCfg.printer }
+            if ($oldCfg -and $oldCfg.dataDir) { $existingDataDir = [string]$oldCfg.dataDir }
         } catch {}
     }
-    $cfgJson = (@{ printer = $existingPrinter; dataDir = $resolvedDataDir } | ConvertTo-Json)
+
+    if ((Test-Path (Join-Path $legacyDataDir "pharmacy_db.json")) -or (Test-Path (Join-Path $legacyDataDir "label_recipes.json"))) {
+        $resolvedDataDir = $legacyDataDir
+    } elseif ((Test-Path (Join-Path $launchPharmacyDataDir "pharmacy_db.json")) -or (Test-Path (Join-Path $launchPharmacyDataDir "label_recipes.json"))) {
+        $resolvedDataDir = $launchPharmacyDataDir
+    } elseif ($existingDataDir -and (Test-Path $existingDataDir)) {
+        $resolvedDataDir = $existingDataDir
+    } elseif ($launchDir -match '\\Downloads$') {
+        $resolvedDataDir = Join-Path $cfgDir "PharmacyData"
+    } else {
+        $resolvedDataDir = $launchPharmacyDataDir
+    }
+    if (-not (Test-Path $resolvedDataDir)) { New-Item -ItemType Directory -Path $resolvedDataDir -Force | Out-Null }
+
+    $cfgJson = (@{ serverId = $serverId; version = $serverVersion; printer = $existingPrinter; dataDir = $resolvedDataDir } | ConvertTo-Json)
     [System.IO.File]::WriteAllText($configFile, $cfgJson, $utf8NoBom)
 
     Write-Host "[2/4] Installing unified service files to $cfgDir ..." -ForegroundColor Cyan
@@ -227,6 +247,9 @@ $PosSessionFile = Join-Path $DataDir "pos_sessions.json"
 $PosSessionTmpFile = Join-Path $DataDir "pos_sessions.tmp.json"
 $LabelRecipesFile = Join-Path $DataDir "label_recipes.json"
 $LabelRecipesTmpFile = Join-Path $DataDir "label_recipes.tmp.json"
+$LabelRecipesBackupFile = Join-Path $DataDir "label_recipes.backup.json"
+$LabelCatalogFile = Join-Path $DataDir "label_catalog.json"
+$LabelCatalogTmpFile = Join-Path $DataDir "label_catalog.tmp.json"
 
 function Get-InstalledPrinters {
     $list = New-Object System.Collections.Generic.List[string]
@@ -259,7 +282,7 @@ function Get-StartupPrinter {
 
 function Save-ConfigPrinter([string]$name) {
     try {
-        $json = (@{ printer = $name; dataDir = $DataDir } | ConvertTo-Json)
+        $json = (@{ serverId = $serverId; version = $serverVersion; printer = $name; dataDir = $DataDir } | ConvertTo-Json)
         [System.IO.File]::WriteAllText($configFile, $json, $utf8NoBom)
     } catch {}
 }
@@ -487,9 +510,9 @@ function Read-BodyText($req) {
     return $body.Trim()
 }
 
-function Read-DbEnvelope {
-    foreach ($Candidate in @($DbFile, $DbBackupFile)) {
-        if (-not (Test-Path $Candidate)) { continue }
+function Read-JsonEnvelope([string[]]$candidates) {
+    foreach ($Candidate in $candidates) {
+        if (-not $Candidate -or -not (Test-Path $Candidate)) { continue }
         try {
             $Raw = [System.IO.File]::ReadAllText($Candidate, $utf8NoBom).Trim()
             if ([string]::IsNullOrWhiteSpace($Raw)) { continue }
@@ -501,6 +524,39 @@ function Read-DbEnvelope {
         } catch {}
     }
     return @{ exists = $false; updatedAt = 0; rawJson = "null" }
+}
+
+function Normalize-EnvelopeJson([string]$trimmed, [int64]$nowMs) {
+    $parsed = $trimmed | ConvertFrom-Json
+    if ($trimmed.StartsWith("{") -and $trimmed.EndsWith("}")) {
+        $inner = $trimmed.Substring(1, $trimmed.Length - 2).Trim()
+        $inner = [regex]::Replace($inner, '^\s*("(?:ok|exists|updatedAt)"\s*:\s*(?:true|false|null|\d+)\s*,\s*)+', '')
+        $inner = [regex]::Replace($inner, '(,\s*"(?:ok|exists|updatedAt)"\s*:\s*(?:true|false|null|\d+))+\s*$', '')
+        $inner = [regex]::Replace($inner, '^\s*"(?:ok|exists|updatedAt)"\s*:\s*(?:true|false|null|\d+)\s*$', '')
+        $inner = $inner.Trim()
+        $outJson = if ([string]::IsNullOrWhiteSpace($inner)) {
+            "{`"updatedAt`":$nowMs}"
+        } else {
+            "{`"updatedAt`":$nowMs,$inner}"
+        }
+        try {
+            $null = $outJson | ConvertFrom-Json
+            return $outJson
+        } catch {}
+    }
+    if ($null -eq $parsed -or ($parsed -isnot [System.Management.Automation.PSCustomObject])) {
+        throw "Invalid JSON object payload"
+    }
+    $obj = [ordered]@{ updatedAt = $nowMs }
+    foreach ($prop in $parsed.PSObject.Properties) {
+        if ($prop.Name -in @("ok", "exists", "updatedAt")) { continue }
+        $obj[$prop.Name] = $prop.Value
+    }
+    return ($obj | ConvertTo-Json -Depth 20 -Compress)
+}
+
+function Read-DbEnvelope {
+    return (Read-JsonEnvelope @($DbFile, $DbBackupFile))
 }
 
 function Read-RawJsonFile([string]$filePath) {
@@ -612,20 +668,25 @@ function Compare-SemverStr([string]$a, [string]$b) {
 }
 
 function Invoke-TrayUpdateCheck([bool]$interactive = $true) {
-    try {
-        [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-        $meta = Invoke-RestMethod -Uri "$versionManifestUrl`?t=$([DateTimeOffset]::UtcNow.ToUnixTimeSeconds())" -TimeoutSec 3 -ErrorAction Stop
-        if ($meta -and $meta.latestVersion -and ((Compare-SemverStr $meta.latestVersion $serverVersion) -gt 0)) {
-            $dl = if ($meta.downloadUrl) { [string]$meta.downloadUrl } else { "https://deposit-rust-three.vercel.app/downloads/Pharmacy_Local_Server.bat" }
-            try { $trayIcon.ShowBalloonTip(5000, "Server Update Available (v$($meta.latestVersion))", "Current: v$serverVersion. Opening download link...", [System.Windows.Forms.ToolTipIcon]::Info) } catch {}
-            if ($interactive) { Start-Process $dl }
-        } elseif ($interactive) {
-            try { $trayIcon.ShowBalloonTip(3000, "Pharmacy Unified Server", "You are running the latest version (v$serverVersion).", [System.Windows.Forms.ToolTipIcon]::Info) } catch {}
-        }
-    } catch {
-        if ($interactive) {
-            try { $trayIcon.ShowBalloonTip(3000, "Update Check", "Could not reach update server.", [System.Windows.Forms.ToolTipIcon]::Warning) } catch {}
-        }
+    $bestMeta = $null
+    $bestVer = $serverVersion
+    [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+    $ts = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+    foreach ($u in $versionManifestUrls) {
+        try {
+            $meta = Invoke-RestMethod -Uri "$u`?t=$ts" -TimeoutSec 3 -ErrorAction Stop
+            if ($meta -and $meta.latestVersion -and ((Compare-SemverStr $meta.latestVersion $bestVer) -gt 0)) {
+                $bestVer = [string]$meta.latestVersion
+                $bestMeta = $meta
+            }
+        } catch {}
+    }
+    if ($bestMeta) {
+        $dl = if ($bestMeta.downloadUrl) { [string]$bestMeta.downloadUrl } else { "https://deposit-rust-three.vercel.app/downloads/Pharmacy_Local_Server.bat" }
+        try { $trayIcon.ShowBalloonTip(5000, "Server Update Available (v$($bestMeta.latestVersion))", "Current: v$serverVersion. Opening download link...", [System.Windows.Forms.ToolTipIcon]::Info) } catch {}
+        if ($interactive) { Start-Process $dl }
+    } elseif ($interactive) {
+        try { $trayIcon.ShowBalloonTip(3000, "Pharmacy Unified Server", "You are running the latest version (v$serverVersion).", [System.Windows.Forms.ToolTipIcon]::Info) } catch {}
     }
 }
 
@@ -661,14 +722,34 @@ try {
 } catch {}
 
 function Handle-PrintEndpoints($req, $res, [string]$path, [string]$method) {
+    if ($method -eq "GET" -and $path -eq "/api/ping") {
+        Send-ObjJson $res @{
+            ok = $true
+            serverId = $serverId
+            version = $serverVersion
+            unified = $true
+            port = $syncPort
+            syncPort = $syncPort
+            printPort = $printPort
+            posBridge = $true
+            labelBridge = $true
+            printer = $script:selectedPrinter
+            dataDir = $DataDir
+        }
+        return $true
+    }
     if ($method -eq "GET" -and ($path -eq "/status" -or $path -eq "/" -or $path -eq "/api/label/status")) {
         $printersList = Get-InstalledPrinters
         Send-ObjJson $res @{
             status = "online"
+            serverId = $serverId
             version = $serverVersion
+            unified = $true
             message = "Pharmacy Unified Print & Sync Server (v$serverVersion)"
             config = @{
+                serverId = $serverId
                 version = $serverVersion
+                unified = $true
                 method = "VECTOR_BLACK_RECTS"
                 background = $true
                 autostart = (Test-AutoStartEnabled)
@@ -677,8 +758,64 @@ function Handle-PrintEndpoints($req, $res, [string]$path, [string]$method) {
                 printer = $script:selectedPrinter
                 target = $script:selectedPrinter
                 printers = $printersList
+                dataDir = $DataDir
             }
         }
+        return $true
+    }
+    if ($method -eq "GET" -and $path -eq "/api/label/recipes") {
+        $envData = Read-JsonEnvelope @($LabelRecipesFile, $LabelRecipesBackupFile)
+        $existsBool = if ($envData.exists) { "true" } else { "false" }
+        if ($req.QueryString["meta"] -eq "1") {
+            Send-RawJson $res "{`"ok`":true,`"exists`":$existsBool,`"updatedAt`":$($envData.updatedAt)}" 200
+            return $true
+        }
+        if ($envData.exists -and $envData.rawJson.StartsWith("{")) {
+            Send-RawJson $res ("{`"ok`":true,`"exists`":true," + $envData.rawJson.Substring(1)) 200
+        } else {
+            Send-RawJson $res "{`"ok`":true,`"exists`":false,`"updatedAt`":0,`"pinnedRecipes`":[],`"customMedicines`":[],`"defaultMedicineEdits`":{},`"printHistory`":[],`"pharmacists`":[],`"settings`":{}}" 200
+        }
+        return $true
+    }
+    if ($method -eq "POST" -and $path -eq "/api/label/recipes") {
+        $trimmed = Read-BodyText $req
+        if ([string]::IsNullOrWhiteSpace($trimmed)) {
+            Send-RawJson $res "{`"ok`":false,`"error`":`"Empty body`"}" 400
+            return $true
+        }
+        $nowMs = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+        $outJson = Normalize-EnvelopeJson $trimmed $nowMs
+        if (Test-Path $LabelRecipesFile) { Copy-Item -Path $LabelRecipesFile -Destination $LabelRecipesBackupFile -Force -ErrorAction SilentlyContinue }
+        [System.IO.File]::WriteAllText($LabelRecipesTmpFile, $outJson, $utf8NoBom)
+        Move-Item -Path $LabelRecipesTmpFile -Destination $LabelRecipesFile -Force
+        Send-RawJson $res "{`"ok`":true,`"updatedAt`":$nowMs}" 200
+        return $true
+    }
+    if ($method -eq "GET" -and $path -eq "/api/label/catalog") {
+        $envData = Read-JsonEnvelope @($LabelCatalogFile)
+        $existsBool = if ($envData.exists) { "true" } else { "false" }
+        if ($req.QueryString["meta"] -eq "1") {
+            Send-RawJson $res "{`"ok`":true,`"exists`":$existsBool,`"updatedAt`":$($envData.updatedAt)}" 200
+            return $true
+        }
+        if ($envData.exists -and $envData.rawJson.StartsWith("{")) {
+            Send-RawJson $res ("{`"ok`":true,`"exists`":true," + $envData.rawJson.Substring(1)) 200
+        } else {
+            Send-RawJson $res "{`"ok`":true,`"exists`":false,`"updatedAt`":0,`"items`":[]}" 200
+        }
+        return $true
+    }
+    if ($method -eq "POST" -and $path -eq "/api/label/catalog") {
+        $trimmed = Read-BodyText $req
+        if ([string]::IsNullOrWhiteSpace($trimmed)) {
+            Send-RawJson $res "{`"ok`":false,`"error`":`"Empty body`"}" 400
+            return $true
+        }
+        $nowMs = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+        $outJson = Normalize-EnvelopeJson $trimmed $nowMs
+        [System.IO.File]::WriteAllText($LabelCatalogTmpFile, $outJson, $utf8NoBom)
+        Move-Item -Path $LabelCatalogTmpFile -Destination $LabelCatalogFile -Force
+        Send-RawJson $res "{`"ok`":true,`"updatedAt`":$nowMs}" 200
         return $true
     }
     if ($method -eq "GET" -and ($path -eq "/printers" -or $path -eq "/api/label/printers")) {
@@ -765,12 +902,16 @@ function Handle-SyncHttp($ctx) {
         if ($path -eq "/api/ping" -and $method -eq "GET") {
             Send-ObjJson $res @{
                 ok = $true
+                serverId = $serverId
                 version = $serverVersion
+                unified = $true
                 port = $syncPort
+                syncPort = $syncPort
                 printPort = $printPort
                 posBridge = $true
                 labelBridge = $true
                 printer = $script:selectedPrinter
+                dataDir = $DataDir
             }
             return
         }
@@ -823,29 +964,9 @@ function Handle-SyncHttp($ctx) {
             return
         }
 
-        if ($path -eq "/api/label/recipes" -and $method -eq "GET") {
-            $lblRaw = Read-RawJsonFile $LabelRecipesFile
-            if ($null -ne $lblRaw -and $lblRaw.StartsWith("{")) {
-                Send-RawJson $res ("{`"ok`":true," + $lblRaw.Substring(1)) 200
-            } else {
-                Send-RawJson $res "{`"ok`":true,`"updatedAt`":0,`"pinnedRecipes`":[],`"customMedicines`":[],`"printHistory`":[],`"settings`":{}}" 200
-            }
-            return
-        }
-
-        if ($path -eq "/api/label/recipes" -and $method -eq "POST") {
-            $trimmed = Read-BodyText $req
-            if ([string]::IsNullOrWhiteSpace($trimmed)) {
-                Send-RawJson $res "{`"ok`":false,`"error`":`"Empty body`"}" 400
-                return
-            }
-            $null = $trimmed | ConvertFrom-Json
-            $nowMs = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
-            $outJson = "{`"updatedAt`":$nowMs," + $trimmed.Substring(1)
-            [System.IO.File]::WriteAllText($LabelRecipesTmpFile, $outJson, $utf8NoBom)
-            Move-Item -Path $LabelRecipesTmpFile -Destination $LabelRecipesFile -Force
-            Send-RawJson $res "{`"ok`":true,`"updatedAt`":$nowMs}" 200
-            return
+        if ($path.StartsWith("/api/label/")) {
+            $handled = Handle-PrintEndpoints $req $res $path $method
+            if ($handled) { return }
         }
 
         if ($path -eq "/api/state" -and $method -eq "GET") {
@@ -890,11 +1011,6 @@ function Handle-SyncHttp($ctx) {
             return
         }
 
-        if ($path.StartsWith("/api/label/")) {
-            $handled = Handle-PrintEndpoints $req $res $path $method
-            if ($handled) { return }
-        }
-
         $htmlStatus = "<!DOCTYPE html><html lang='en'><head><meta charset='UTF-8'><title>Pharmacy Unified Server</title><style>body{font-family:Segoe UI,Tahoma,sans-serif;background:#0f172a;color:#f8fafc;display:flex;align-items:center;justify-content:center;height:100vh;margin:0} .box{background:#1e293b;border:2px solid #10b981;border-radius:16px;padding:32px;max-width:560px;text-align:center;box-shadow:0 20px 40px rgba(0,0,0,.4)} h2{color:#34d399;margin-top:0} code{background:#0f172a;padding:4px 8px;border-radius:6px;color:#38bdf8}</style></head><body><div class='box'><h2>&#9989; Pharmacy Unified Server is Active</h2><p>Financial &amp; POS Sync: <code>$syncPort</code> | Label Print Service: <code>$printPort</code></p><p>Active Printer: <code>$($script:selectedPrinter)</code></p></div></body></html>"
         $htmlBytes = $utf8NoBom.GetBytes($htmlStatus)
         $res.StatusCode = 200
@@ -934,6 +1050,9 @@ $pendingPrint = if ($listenerPrint) { $listenerPrint.GetContextAsync() } else { 
 $startupCheckDueAt = [DateTime]::UtcNow.AddSeconds(8)
 $startupCheckClient = $null
 $startupCheckTask = $null
+$startupCheckIdx = 0
+$startupCheckBestVer = $serverVersion
+$startupCheckBestMeta = $null
 $startupCheckDone = ($env:PFS_SKIP_UPDATE_CHECK -eq "1")
 
 while ($script:keepRunning) {
@@ -942,24 +1061,36 @@ while ($script:keepRunning) {
 
     if (-not $startupCheckDone) {
         if ($null -eq $startupCheckTask -and [DateTime]::UtcNow -ge $startupCheckDueAt) {
-            try {
-                [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-                $startupCheckClient = New-Object System.Net.WebClient
-                $startupCheckTask = $startupCheckClient.DownloadStringTaskAsync("$versionManifestUrl`?t=$([DateTimeOffset]::UtcNow.ToUnixTimeSeconds())")
-            } catch {
+            if ($startupCheckIdx -ge $versionManifestUrls.Count) {
                 $startupCheckDone = $true
+                if ($startupCheckBestMeta) {
+                    try { $trayIcon.ShowBalloonTip(5000, "Server Update Available (v$($startupCheckBestMeta.latestVersion))", "Right-click Tray Icon -> Check for Server Update", [System.Windows.Forms.ToolTipIcon]::Info) } catch {}
+                }
+            } else {
+                try {
+                    [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+                    $startupCheckClient = New-Object System.Net.WebClient
+                    $u = $versionManifestUrls[$startupCheckIdx]
+                    $startupCheckTask = $startupCheckClient.DownloadStringTaskAsync("$u`?t=$([DateTimeOffset]::UtcNow.ToUnixTimeSeconds())")
+                } catch {
+                    $startupCheckIdx++
+                    $startupCheckTask = $null
+                }
             }
         } elseif ($null -ne $startupCheckTask -and $startupCheckTask.IsCompleted) {
-            $startupCheckDone = $true
             try {
                 if (-not $startupCheckTask.IsFaulted -and -not $startupCheckTask.IsCanceled) {
                     $meta = $startupCheckTask.Result | ConvertFrom-Json
-                    if ($meta -and $meta.latestVersion -and ((Compare-SemverStr $meta.latestVersion $serverVersion) -gt 0)) {
-                        try { $trayIcon.ShowBalloonTip(5000, "Server Update Available (v$($meta.latestVersion))", "Right-click Tray Icon -> Check for Server Update", [System.Windows.Forms.ToolTipIcon]::Info) } catch {}
+                    if ($meta -and $meta.latestVersion -and ((Compare-SemverStr $meta.latestVersion $startupCheckBestVer) -gt 0)) {
+                        $startupCheckBestVer = [string]$meta.latestVersion
+                        $startupCheckBestMeta = $meta
                     }
                 }
             } catch {}
             try { if ($startupCheckClient) { $startupCheckClient.Dispose() } } catch {}
+            $startupCheckClient = $null
+            $startupCheckTask = $null
+            $startupCheckIdx++
         }
     }
 

@@ -1,6 +1,9 @@
 {
-  "latestVersion": "3.2.0",
-  "releasedAt": "2026-12-04",
+  "serverId": "pharmacy-unified-server",
+  "latestVersion": "3.3.0",
+  "minVersion": "3.3.0",
+  "releasedAt": "2026-12-05",
   "downloadUrl": "https://deposit-rust-three.vercel.app/downloads/Pharmacy_Local_Server.bat",
-  "changelog": "السيرفر الموحّد (8080 + 9123) مع تنبيه التحديثات التلقائي ومزامنة فورية بين نظام الحسابات وبرنامج الملصقات"
+  "mirrorDownloadUrl": "https://label.ahesolu.com/downloads/Pharmacy_Local_Server.bat",
+  "changelog": "السيرفر الموحّد (8080 + 9123) لمزامنة جميع البيانات بين المتصفحات لبرنامجي الحسابات والملصقات + التعرف المتبادل على التحديثات + مزامنة كاملة لبيانات الباركود والوصفات مع إضافة جوليب"
 }

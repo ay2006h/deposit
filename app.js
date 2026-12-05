@@ -9,7 +9,8 @@ let state = {
         pharmacyLogo: null, // Base64 data URL
         country: "مصر",
         currencySymbol: "ج.م",
-        allowCustodyFromDrawer: false
+        allowCustodyFromDrawer: false,
+        posLockMode: "daily"
     },
     activeMonth: "", // e.g., "2026-06"
     carriedOverBalance: 0, // Carried over from last closed month
@@ -19,6 +20,7 @@ let state = {
     activeCustodyMonth: "",
     closedCustodyMonths: [],
     reconciliations: [], // { id, monthId, date, systemCash, drawerCash, difference, status, notes, performedBy }
+    posOpeningCounts: [], // { id, monthId, date, time, openingCash, expectedCash, difference, status, cashierName, posSessionName, closedReconId }
     deposits: [], // { id, monthId, date, amount, reference, performedBy }
     closedMonths: [], // { monthId, closeDate, totalDeposits, remainingBalance, startingBalance }
     custodyReceived: [], // { id, date, amount, recipient, performedBy }
@@ -82,7 +84,8 @@ window.testLocalSyncServer = async function() {
     return false;
 };
 
-const EXPECTED_SERVER_VERSION = "3.2.0";
+const EXPECTED_SERVER_VERSION = "3.3.0";
+const SIBLING_SERVER_VERSION_URL = "https://label.ahesolu.com/downloads/server_version.json";
 let _serverUpdateBannerShown = false;
 let _lastVersionCheckAt = 0;
 
@@ -109,31 +112,64 @@ async function checkLocalServerVersionUpdate(force = false) {
     if (!bannerEl) return;
 
     let runningVersion = null;
+    let isUnified = false;
     try {
         const pingRes = await fetchWithTimeout(`${getSharedServerBaseUrl()}/api/ping`, {}, 2000);
-        if (!pingRes.ok) return;
-        const pingJson = await pingRes.json();
-        if (!pingJson || !pingJson.ok) return;
-        runningVersion = pingJson.version || "1.0.0";
-    } catch (_) {
-        return;
-    }
-
-    let latestVersion = EXPECTED_SERVER_VERSION;
-    let downloadUrl = "downloads/Pharmacy_Local_Server.bat";
-    try {
-        const verRes = await fetchWithTimeout(`downloads/server_version.json?t=${now}`, {}, 2500);
-        if (verRes.ok) {
-            const verJson = await verRes.json();
-            if (verJson && verJson.latestVersion) latestVersion = verJson.latestVersion;
-            if (verJson && verJson.downloadUrl) downloadUrl = verJson.downloadUrl;
+        if (pingRes.ok) {
+            const pingJson = await pingRes.json();
+            if (pingJson && pingJson.ok) {
+                runningVersion = pingJson.version || "1.0.0";
+                isUnified = Boolean(pingJson.unified || pingJson.serverId === "pharmacy-unified-server" || compareSemver(runningVersion, "3.2.0") >= 0);
+            }
         }
     } catch (_) {}
 
-    if (compareSemver(runningVersion, latestVersion) < 0) {
+    if (runningVersion === null) {
+        try {
+            const stRes = await fetchWithTimeout("http://127.0.0.1:9123/status", {}, 1200);
+            if (stRes.ok) {
+                const stJson = await stRes.json();
+                if (stJson && stJson.status === "online") {
+                    runningVersion = String(stJson.version || (stJson.config && stJson.config.version) || "3.0.0");
+                    isUnified = Boolean(stJson.unified || stJson.serverId === "pharmacy-unified-server");
+                }
+            }
+        } catch (_) {}
+    }
+
+    if (runningVersion === null) return;
+
+    let latestVersion = EXPECTED_SERVER_VERSION;
+    let downloadUrl = "downloads/Pharmacy_Local_Server.bat";
+    const [localManifestRes, siblingManifestRes] = await Promise.allSettled([
+        fetchWithTimeout(`downloads/server_version.json?t=${now}`, {}, 2500),
+        fetchWithTimeout(`${SIBLING_SERVER_VERSION_URL}?t=${now}`, {}, 2500)
+    ]);
+
+    const applyManifest = async (resPromise, isLocal) => {
+        if (resPromise.status !== "fulfilled" || !resPromise.value || !resPromise.value.ok) return;
+        try {
+            const verJson = await resPromise.value.json();
+            if (!verJson || !verJson.latestVersion) return;
+            const cmp = compareSemver(verJson.latestVersion, latestVersion);
+            if (cmp > 0) {
+                latestVersion = verJson.latestVersion;
+                if (verJson.downloadUrl) downloadUrl = verJson.downloadUrl;
+            } else if (cmp === 0 && isLocal) {
+                downloadUrl = "downloads/Pharmacy_Local_Server.bat";
+            }
+        } catch (_) {}
+    };
+
+    await applyManifest(localManifestRes, true);
+    await applyManifest(siblingManifestRes, false);
+
+    if (compareSemver(runningVersion, latestVersion) < 0 || !isUnified) {
         if (!window._serverUpdateDismissed) {
             if (detailsEl) {
-                detailsEl.textContent = `(الإصدار الحالي على جهازك: v${runningVersion} ← الإصدار الجديد: v${latestVersion})`;
+                detailsEl.textContent = !isUnified
+                    ? `(الإصدار الحالي على جهازك قديم/غير موحّد: v${runningVersion} ← السيرفر الموحّد الجديد: v${latestVersion})`
+                    : `(الإصدار الحالي على جهازك: v${runningVersion} ← الإصدار الجديد: v${latestVersion})`;
             }
             if (dlLinkEl) dlLinkEl.href = downloadUrl;
             bannerEl.style.display = "flex";
@@ -241,9 +277,13 @@ function normalizeStateStructure(targetState) {
     if (!targetState.settings.country) targetState.settings.country = "مصر";
     if (!targetState.settings.currencySymbol) targetState.settings.currencySymbol = "ج.م";
     targetState.settings.allowCustodyFromDrawer = Boolean(targetState.settings.allowCustodyFromDrawer);
+    if (!["daily", "shift", "unlimited"].includes(targetState.settings.posLockMode)) {
+        targetState.settings.posLockMode = "daily";
+    }
 
     if (!targetState.activityLogs) targetState.activityLogs = [];
     if (!targetState.posSessions) targetState.posSessions = [];
+    if (!Array.isArray(targetState.posOpeningCounts)) targetState.posOpeningCounts = [];
     if (!targetState.theme) targetState.theme = "dark";
 
     if (!targetState.users || targetState.users.length === 0) {
@@ -522,7 +562,8 @@ function setupDefaultState(markUntouched = false) {
         pharmacyLogo: null,
         country: "مصر",
         currencySymbol: "ج.م",
-        allowCustodyFromDrawer: false
+        allowCustodyFromDrawer: false,
+        posLockMode: "daily"
     };
     state.activeMonth = getCurrentYearMonthString();
     state.carriedOverBalance = 0;
@@ -786,6 +827,12 @@ document.getElementById("loginBrandName").textContent = pharmacyName;
     const allowDrawerExpEl = document.getElementById("settingsAllowCustodyFromDrawer");
     if (allowDrawerExpEl) {
         allowDrawerExpEl.checked = Boolean(state.settings.allowCustodyFromDrawer);
+    }
+    const posLockModeEl = document.getElementById("settingsPosLockMode");
+    if (posLockModeEl) {
+        posLockModeEl.value = ["daily", "shift", "unlimited"].includes(state.settings.posLockMode)
+            ? state.settings.posLockMode
+            : "daily";
     }
     if (window.syncExpensePaymentSourceUI) {
         const expForm = document.getElementById("custodyExpenseForm");
@@ -1758,6 +1805,8 @@ function renderCashReconciliation() {
                r.status.includes(searchQuery);
     });
 
+    renderOpeningCounts(selectedMonth, searchQuery);
+
     if (filteredRecons.length === 0) {
         tableBody.innerHTML = `
             <tr>
@@ -1849,6 +1898,118 @@ function renderCashReconciliation() {
                         ${deleteButton}
                     </div>
                 </td>
+            </tr>
+        `;
+    });
+
+    tableBody.innerHTML = html;
+}
+
+function renderOpeningCounts(selectedMonth, searchQuery = "") {
+    const tableBody = document.getElementById("openingCountsTableBody");
+    const badgeEl = document.getElementById("openingCountsBadge");
+    const titleEl = document.getElementById("openingCountsTitle");
+    if (!tableBody) return;
+
+    const targetMonth = selectedMonth || state.selectedReconMonth || state.activeMonth;
+    if (titleEl) {
+        titleEl.textContent = `سجل مطابقات فتح الدرج لشهر (${formatMonthArabic(targetMonth)})`;
+    }
+
+    const q = (searchQuery || "").toLowerCase().trim();
+    const list = (Array.isArray(state.posOpeningCounts) ? state.posOpeningCounts : [])
+        .filter(oc => oc && (oc.monthId === targetMonth || (oc.date && oc.date.startsWith(targetMonth))))
+        .filter(oc => {
+            if (!q) return true;
+            return (oc.date && oc.date.includes(q)) ||
+                (oc.notes && oc.notes.toLowerCase().includes(q)) ||
+                (oc.cashierName && oc.cashierName.toLowerCase().includes(q)) ||
+                (oc.posSessionName && oc.posSessionName.toLowerCase().includes(q)) ||
+                (oc.status && oc.status.includes(q));
+        })
+        .sort((a, b) => {
+            const da = a.date || "";
+            const db = b.date || "";
+            if (db !== da) return db.localeCompare(da);
+            return getRecordOrderTime(b, "pos-open-") - getRecordOrderTime(a, "pos-open-");
+        });
+
+    if (badgeEl) {
+        badgeEl.textContent = `${list.length} عملية`;
+    }
+
+    if (list.length === 0) {
+        tableBody.innerHTML = `
+            <tr>
+                <td colspan="8" class="text-center text-muted py-20">
+                    ${q ? "لم يتم العثور على مطابقات فتح مطابقة للبحث." : "لا توجد مطابقات فتح درج مسجلة لهذا الشهر بعد."}
+                </td>
+            </tr>
+        `;
+        return;
+    }
+
+    const currency = state.settings.currencySymbol || "ج.م";
+    let html = "";
+    list.forEach(oc => {
+        const expected = Number(oc.expectedCash || 0);
+        const actual = Number(oc.openingCash || 0);
+        const diff = oc.difference !== undefined ? Number(oc.difference) : (actual - expected);
+        const status = oc.status || (diff > 0.005 ? "زيادة" : (diff < -0.005 ? "عجز" : "متطابق"));
+
+        let badgeClass = "status-cyan";
+        let diffColorClass = "";
+        let diffPrefix = "";
+        if (status === "زيادة") {
+            badgeClass = "status-green";
+            diffColorClass = "text-success font-bold";
+            diffPrefix = "+";
+        } else if (status === "عجز") {
+            badgeClass = "status-red";
+            diffColorClass = "text-danger font-bold";
+        }
+
+        const mId = oc.monthId || (oc.date ? oc.date.substring(0, 7) : targetMonth);
+        const isClosedMonth = isCashMonthClosed(mId);
+        const canDelete = !isClosedMonth && (isCurrentUserAdmin() || oc.cashierName === state.currentUser || oc.source === "juleb-pos");
+        const disabledReason = isClosedMonth
+            ? "الشهر مغلق - يجب إلغاء التقفيل أولاً"
+            : "لا تملك صلاحية حذف سجل مستخدم آخر";
+
+        const cycleBadge = oc.closedReconId
+            ? `<br><span class="status-badge status-gray" style="font-size:10px;padding:1px 6px;margin-top:3px;display:inline-block;">تم الغلق</span>`
+            : `<br><span class="status-badge status-green" style="font-size:10px;padding:1px 6px;margin-top:3px;display:inline-block;">مفتوحة الآن</span>`;
+
+        const deleteButton = canDelete
+            ? `<button class="btn-action-delete" onclick="deleteOpeningCount('${oc.id}')" title="حذف مطابقة الفتح وإعادة إتاحة العدّ">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <polyline points="3 6 5 6 21 6"/>
+                    <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>
+                    <line x1="10" y1="11" x2="10" y2="17"/>
+                    <line x1="14" y1="11" x2="14" y2="17"/>
+                </svg>
+               </button>`
+            : `<button class="btn-action-delete" disabled style="opacity:0.3;cursor:not-allowed;" title="${disabledReason}">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <polyline points="3 6 5 6 21 6"/>
+                    <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>
+                    <line x1="10" y1="11" x2="10" y2="17"/>
+                    <line x1="14" y1="11" x2="14" y2="17"/>
+                </svg>
+               </button>`;
+
+        html += `
+            <tr>
+                <td class="font-number">${escapeHtml(oc.date || "-")}${oc.time ? `<br><span style="font-size:11px;color:var(--text-muted);">${escapeHtml(oc.time)}</span>` : ""}</td>
+                <td class="font-number">${formatNumber(expected)} ${escapeHtml(currency)}</td>
+                <td class="font-number font-bold">${formatNumber(actual)} ${escapeHtml(currency)}</td>
+                <td class="font-number ${diffColorClass}">${diffPrefix}${formatNumber(diff)} ${escapeHtml(currency)}</td>
+                <td><span class="status-badge ${badgeClass}">${escapeHtml(status)}</span>${cycleBadge}</td>
+                <td class="font-bold">${escapeHtml(oc.cashierName || "كاشير جوليب")}${oc.posSessionName ? `<br><span style="font-size:11px;color:var(--text-muted);">${escapeHtml(oc.posSessionName)}</span>` : ""}</td>
+                <td style="max-width:170px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${escapeHtml(oc.notes || "")}">
+                    ${oc.notes ? escapeHtml(oc.notes) : '<span class="text-muted">-</span>'}
+                </td>
+                <td><div style="display:flex;justify-content:center;">${deleteButton}</div></td>
             </tr>
         `;
     });
@@ -3478,13 +3639,18 @@ function setupEventHandlers() {
         const currency = document.getElementById("settingsCurrency").value;
         const allowFromDrawerEl = document.getElementById("settingsAllowCustodyFromDrawer");
         const allowCustodyFromDrawer = Boolean(allowFromDrawerEl && allowFromDrawerEl.checked);
+        const posLockModeEl = document.getElementById("settingsPosLockMode");
+        const posLockMode = (posLockModeEl && ["daily", "shift", "unlimited"].includes(posLockModeEl.value))
+            ? posLockModeEl.value
+            : (state.settings.posLockMode || "daily");
 
         state.settings.pharmacyName = name;
         state.settings.country = country;
         state.settings.currencySymbol = currency;
         state.settings.allowCustodyFromDrawer = allowCustodyFromDrawer;
+        state.settings.posLockMode = posLockMode;
 
-        logActivity("تحديث الإعدادات", `تحديث إعدادات الصيدلية (${name} - العملة: ${currency} - الصرف من الدرج للعهدة: ${allowCustodyFromDrawer ? 'مفعل' : 'معطل'}).`);
+        logActivity("تحديث الإعدادات", `تحديث إعدادات الصيدلية (${name} - العملة: ${currency} - الصرف من الدرج للعهدة: ${allowCustodyFromDrawer ? 'مفعل' : 'معطل'} - قفل فتح/غلق جوليب: ${posLockMode}).`);
         saveState();
         showToast("تم حفظ إعدادات الصيدلية وتحديث صلاحيات الصرف والعملات بنجاح.", "success");
         renderAll();
@@ -3642,7 +3808,8 @@ function setupEventHandlers() {
                 pharmacyLogo: null,
                 country: "مصر",
                 currencySymbol: "ج.م",
-                allowCustodyFromDrawer: false
+                allowCustodyFromDrawer: false,
+                posLockMode: "daily"
             };
             state.activeMonth = getCurrentYearMonthString();
             state.carriedOverBalance = 0;
@@ -3652,6 +3819,8 @@ function setupEventHandlers() {
             state.activeCustodyMonth = getCurrentYearMonthString();
             state.closedCustodyMonths = [];
             state.reconciliations = [];
+            state.posOpeningCounts = [];
+            state.posSessions = [];
             state.deposits = [];
             state.closedMonths = [];
             state.custodyReceived = [];
@@ -3895,11 +4064,55 @@ window.deleteReconciliation = function(id) {
 
     if (confirm("هل تريد حذف عملية تسوية الكاش هذه من السجل؟")) {
         state.reconciliations = state.reconciliations.filter(r => r.id !== id);
+        if (Array.isArray(state.posOpeningCounts)) {
+            state.posOpeningCounts.forEach(oc => {
+                if (oc && oc.closedReconId === id) {
+                    oc.closedReconId = null;
+                    oc.closedAt = null;
+                }
+            });
+        }
         logActivity("حذف تسوية كاش", `حذف تسوية يوم ${recon.date} بقيمة سيستم ${recon.systemCash} ودرج ${recon.drawerCash.toFixed(2)} ${state.settings.currencySymbol}.`);
         saveState();
         showToast("تم حذف تسوية الكاش بنجاح.", "info");
         renderAll();
     }
+};
+
+window.deleteOpeningCount = function(id) {
+    const list = Array.isArray(state.posOpeningCounts) ? state.posOpeningCounts : [];
+    const oc = list.find(item => item.id === id);
+    if (!oc) return;
+
+    const mId = oc.monthId || (oc.date ? oc.date.substring(0, 7) : state.activeMonth);
+    if (isCashMonthClosed(mId)) {
+        showToast(`عذراً! شهر (${formatMonthArabic(mId)}) مغلق ولا يمكن حذف مطابقات الفتح قبل إلغاء التقفيل.`, "danger");
+        return;
+    }
+
+    if (!isCurrentUserAdmin() && oc.cashierName !== state.currentUser && oc.source !== "juleb-pos") {
+        showToast("فشلت العملية! لا يمكنك حذف سجل فتح لمستخدم آخر.", "danger");
+        return;
+    }
+
+    if (!confirm(`هل تريد حذف مطابقة فتح الدرج بتاريخ ${oc.date} (${oc.time || ""})؟ سيتم فك قفل الفتح في الإضافة لتتمكن من إعادة العدّ.`)) {
+        return;
+    }
+
+    state.posOpeningCounts = list.filter(item => item.id !== id);
+    logActivity("حذف مطابقة فتح درج", `حذف مطابقة فتح يوم ${oc.date} ${oc.time || ""} بمبلغ معدود ${Number(oc.openingCash || 0).toFixed(2)} ${state.settings.currencySymbol}.`);
+    saveState();
+
+    if (!oc.closedReconId) {
+        fetch(`${getSharedServerBaseUrl()}/api/pos/session-close`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ clearedByDelete: true, deletedOpeningId: id })
+        }).catch(() => {});
+    }
+
+    showToast("تم حذف مطابقة فتح الدرج بنجاح وفك قفل العدّ الافتتاحي.", "info");
+    renderAll();
 };
 
 window.reopenMonth = function(monthId) {
@@ -4561,6 +4774,118 @@ function renderUsers() {
     tableBody.innerHTML = html;
 }
 
+function renderOpeningCounts(selectedMonth, searchQuery = "") {
+    const tableBody = document.getElementById("openingCountsTableBody");
+    const badgeEl = document.getElementById("openingCountsBadge");
+    const titleEl = document.getElementById("openingCountsTitle");
+    if (!tableBody) return;
+
+    const targetMonth = selectedMonth || state.selectedReconMonth || state.activeMonth;
+    if (titleEl) {
+        titleEl.textContent = `سجل مطابقات فتح الدرج لشهر (${formatMonthArabic(targetMonth)})`;
+    }
+
+    const q = (searchQuery || "").toLowerCase().trim();
+    const list = (Array.isArray(state.posOpeningCounts) ? state.posOpeningCounts : [])
+        .filter(oc => oc && (oc.monthId === targetMonth || (oc.date && oc.date.startsWith(targetMonth))))
+        .filter(oc => {
+            if (!q) return true;
+            return (oc.date && oc.date.includes(q)) ||
+                (oc.notes && oc.notes.toLowerCase().includes(q)) ||
+                (oc.cashierName && oc.cashierName.toLowerCase().includes(q)) ||
+                (oc.posSessionName && oc.posSessionName.toLowerCase().includes(q)) ||
+                (oc.status && oc.status.includes(q));
+        })
+        .sort((a, b) => {
+            const da = a.date || "";
+            const db = b.date || "";
+            if (db !== da) return db.localeCompare(da);
+            return getRecordOrderTime(b, "pos-open-") - getRecordOrderTime(a, "pos-open-");
+        });
+
+    if (badgeEl) {
+        badgeEl.textContent = `${list.length} عملية`;
+    }
+
+    if (list.length === 0) {
+        tableBody.innerHTML = `
+            <tr>
+                <td colspan="8" class="text-center text-muted py-20">
+                    ${q ? "لم يتم العثور على مطابقات فتح مطابقة للبحث." : "لا توجد مطابقات فتح درج مسجلة لهذا الشهر بعد."}
+                </td>
+            </tr>
+        `;
+        return;
+    }
+
+    const currency = state.settings.currencySymbol || "ج.م";
+    let html = "";
+    list.forEach(oc => {
+        const expected = Number(oc.expectedCash || 0);
+        const actual = Number(oc.openingCash || 0);
+        const diff = oc.difference !== undefined ? Number(oc.difference) : (actual - expected);
+        const status = oc.status || (diff > 0.005 ? "زيادة" : (diff < -0.005 ? "عجز" : "متطابق"));
+
+        let badgeClass = "status-cyan";
+        let diffColorClass = "";
+        let diffPrefix = "";
+        if (status === "زيادة") {
+            badgeClass = "status-green";
+            diffColorClass = "text-success font-bold";
+            diffPrefix = "+";
+        } else if (status === "عجز") {
+            badgeClass = "status-red";
+            diffColorClass = "text-danger font-bold";
+        }
+
+        const mId = oc.monthId || (oc.date ? oc.date.substring(0, 7) : targetMonth);
+        const isClosedMonth = isCashMonthClosed(mId);
+        const canDelete = !isClosedMonth && (isCurrentUserAdmin() || oc.cashierName === state.currentUser || oc.source === "juleb-pos");
+        const disabledReason = isClosedMonth
+            ? "الشهر مغلق - يجب إلغاء التقفيل أولاً"
+            : "لا تملك صلاحية حذف سجل مستخدم آخر";
+
+        const cycleBadge = oc.closedReconId
+            ? `<br><span class="status-badge status-gray" style="font-size:10px;padding:1px 6px;margin-top:3px;display:inline-block;">تم الغلق</span>`
+            : `<br><span class="status-badge status-green" style="font-size:10px;padding:1px 6px;margin-top:3px;display:inline-block;">مفتوحة الآن</span>`;
+
+        const deleteButton = canDelete
+            ? `<button class="btn-action-delete" onclick="deleteOpeningCount('${oc.id}')" title="حذف مطابقة الفتح وإعادة إتاحة العدّ">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <polyline points="3 6 5 6 21 6"/>
+                    <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>
+                    <line x1="10" y1="11" x2="10" y2="17"/>
+                    <line x1="14" y1="11" x2="14" y2="17"/>
+                </svg>
+               </button>`
+            : `<button class="btn-action-delete" disabled style="opacity:0.3;cursor:not-allowed;" title="${disabledReason}">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <polyline points="3 6 5 6 21 6"/>
+                    <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>
+                    <line x1="10" y1="11" x2="10" y2="17"/>
+                    <line x1="14" y1="11" x2="14" y2="17"/>
+                </svg>
+               </button>`;
+
+        html += `
+            <tr>
+                <td class="font-number">${escapeHtml(oc.date || "-")}${oc.time ? `<br><span style="font-size:11px;color:var(--text-muted);">${escapeHtml(oc.time)}</span>` : ""}</td>
+                <td class="font-number">${formatNumber(expected)} ${escapeHtml(currency)}</td>
+                <td class="font-number font-bold">${formatNumber(actual)} ${escapeHtml(currency)}</td>
+                <td class="font-number ${diffColorClass}">${diffPrefix}${formatNumber(diff)} ${escapeHtml(currency)}</td>
+                <td><span class="status-badge ${badgeClass}">${escapeHtml(status)}</span>${cycleBadge}</td>
+                <td class="font-bold">${escapeHtml(oc.cashierName || "كاشير جوليب")}${oc.posSessionName ? `<br><span style="font-size:11px;color:var(--text-muted);">${escapeHtml(oc.posSessionName)}</span>` : ""}</td>
+                <td style="max-width:170px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${escapeHtml(oc.notes || "")}">
+                    ${oc.notes ? escapeHtml(oc.notes) : '<span class="text-muted">-</span>'}
+                </td>
+                <td><div style="display:flex;justify-content:center;">${deleteButton}</div></td>
+            </tr>
+        `;
+    });
+
+    tableBody.innerHTML = html;
+}
+
 function renderActivityLogs() {
     const sectionLogs = document.getElementById("sectionSystemLogs");
     const tableBody = document.getElementById("activityLogsTableBody");
@@ -4604,6 +4929,118 @@ function renderActivityLogs() {
             </tr>
         `;
     });
+    tableBody.innerHTML = html;
+}
+
+function renderOpeningCounts(selectedMonth, searchQuery = "") {
+    const tableBody = document.getElementById("openingCountsTableBody");
+    const badgeEl = document.getElementById("openingCountsBadge");
+    const titleEl = document.getElementById("openingCountsTitle");
+    if (!tableBody) return;
+
+    const targetMonth = selectedMonth || state.selectedReconMonth || state.activeMonth;
+    if (titleEl) {
+        titleEl.textContent = `سجل مطابقات فتح الدرج لشهر (${formatMonthArabic(targetMonth)})`;
+    }
+
+    const q = (searchQuery || "").toLowerCase().trim();
+    const list = (Array.isArray(state.posOpeningCounts) ? state.posOpeningCounts : [])
+        .filter(oc => oc && (oc.monthId === targetMonth || (oc.date && oc.date.startsWith(targetMonth))))
+        .filter(oc => {
+            if (!q) return true;
+            return (oc.date && oc.date.includes(q)) ||
+                (oc.notes && oc.notes.toLowerCase().includes(q)) ||
+                (oc.cashierName && oc.cashierName.toLowerCase().includes(q)) ||
+                (oc.posSessionName && oc.posSessionName.toLowerCase().includes(q)) ||
+                (oc.status && oc.status.includes(q));
+        })
+        .sort((a, b) => {
+            const da = a.date || "";
+            const db = b.date || "";
+            if (db !== da) return db.localeCompare(da);
+            return getRecordOrderTime(b, "pos-open-") - getRecordOrderTime(a, "pos-open-");
+        });
+
+    if (badgeEl) {
+        badgeEl.textContent = `${list.length} عملية`;
+    }
+
+    if (list.length === 0) {
+        tableBody.innerHTML = `
+            <tr>
+                <td colspan="8" class="text-center text-muted py-20">
+                    ${q ? "لم يتم العثور على مطابقات فتح مطابقة للبحث." : "لا توجد مطابقات فتح درج مسجلة لهذا الشهر بعد."}
+                </td>
+            </tr>
+        `;
+        return;
+    }
+
+    const currency = state.settings.currencySymbol || "ج.م";
+    let html = "";
+    list.forEach(oc => {
+        const expected = Number(oc.expectedCash || 0);
+        const actual = Number(oc.openingCash || 0);
+        const diff = oc.difference !== undefined ? Number(oc.difference) : (actual - expected);
+        const status = oc.status || (diff > 0.005 ? "زيادة" : (diff < -0.005 ? "عجز" : "متطابق"));
+
+        let badgeClass = "status-cyan";
+        let diffColorClass = "";
+        let diffPrefix = "";
+        if (status === "زيادة") {
+            badgeClass = "status-green";
+            diffColorClass = "text-success font-bold";
+            diffPrefix = "+";
+        } else if (status === "عجز") {
+            badgeClass = "status-red";
+            diffColorClass = "text-danger font-bold";
+        }
+
+        const mId = oc.monthId || (oc.date ? oc.date.substring(0, 7) : targetMonth);
+        const isClosedMonth = isCashMonthClosed(mId);
+        const canDelete = !isClosedMonth && (isCurrentUserAdmin() || oc.cashierName === state.currentUser || oc.source === "juleb-pos");
+        const disabledReason = isClosedMonth
+            ? "الشهر مغلق - يجب إلغاء التقفيل أولاً"
+            : "لا تملك صلاحية حذف سجل مستخدم آخر";
+
+        const cycleBadge = oc.closedReconId
+            ? `<br><span class="status-badge status-gray" style="font-size:10px;padding:1px 6px;margin-top:3px;display:inline-block;">تم الغلق</span>`
+            : `<br><span class="status-badge status-green" style="font-size:10px;padding:1px 6px;margin-top:3px;display:inline-block;">مفتوحة الآن</span>`;
+
+        const deleteButton = canDelete
+            ? `<button class="btn-action-delete" onclick="deleteOpeningCount('${oc.id}')" title="حذف مطابقة الفتح وإعادة إتاحة العدّ">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <polyline points="3 6 5 6 21 6"/>
+                    <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>
+                    <line x1="10" y1="11" x2="10" y2="17"/>
+                    <line x1="14" y1="11" x2="14" y2="17"/>
+                </svg>
+               </button>`
+            : `<button class="btn-action-delete" disabled style="opacity:0.3;cursor:not-allowed;" title="${disabledReason}">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <polyline points="3 6 5 6 21 6"/>
+                    <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>
+                    <line x1="10" y1="11" x2="10" y2="17"/>
+                    <line x1="14" y1="11" x2="14" y2="17"/>
+                </svg>
+               </button>`;
+
+        html += `
+            <tr>
+                <td class="font-number">${escapeHtml(oc.date || "-")}${oc.time ? `<br><span style="font-size:11px;color:var(--text-muted);">${escapeHtml(oc.time)}</span>` : ""}</td>
+                <td class="font-number">${formatNumber(expected)} ${escapeHtml(currency)}</td>
+                <td class="font-number font-bold">${formatNumber(actual)} ${escapeHtml(currency)}</td>
+                <td class="font-number ${diffColorClass}">${diffPrefix}${formatNumber(diff)} ${escapeHtml(currency)}</td>
+                <td><span class="status-badge ${badgeClass}">${escapeHtml(status)}</span>${cycleBadge}</td>
+                <td class="font-bold">${escapeHtml(oc.cashierName || "كاشير جوليب")}${oc.posSessionName ? `<br><span style="font-size:11px;color:var(--text-muted);">${escapeHtml(oc.posSessionName)}</span>` : ""}</td>
+                <td style="max-width:170px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${escapeHtml(oc.notes || "")}">
+                    ${oc.notes ? escapeHtml(oc.notes) : '<span class="text-muted">-</span>'}
+                </td>
+                <td><div style="display:flex;justify-content:center;">${deleteButton}</div></td>
+            </tr>
+        `;
+    });
+
     tableBody.innerHTML = html;
 }
 

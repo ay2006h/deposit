@@ -584,6 +584,35 @@
                                 </table>
                             </div>
                         </div>
+
+                        <div class="section-card mt-20">
+                            <div class="card-header-flex" style="flex-wrap: wrap; gap: 10px;">
+                                <h3 class="card-title" id="openingCountsTitle">سجل مطابقات فتح الدرج (العدّ الافتتاحي - جوليب POS)</h3>
+                                <span id="openingCountsBadge" class="status-badge status-gray">0 عملية</span>
+                            </div>
+                            <p class="section-subtitle">تسجيل آلي لمطابقة النقدية بالدرج عند فتح نقطة البيع مع المتوقع بالبرنامج — يمكنك حذف أي سجل خاطئ لإتاحة إعادة العدّ.</p>
+                            <div class="table-container scrollable-y mt-15" style="max-height: 280px;">
+                                <table class="custom-table" id="openingCountsTable">
+                                    <thead>
+                                        <tr>
+                                            <th>التاريخ والوقت</th>
+                                            <th>المتوقع بالبرنامج</th>
+                                            <th>المعدود عند الفتح</th>
+                                            <th>الفارق</th>
+                                            <th>الحالة</th>
+                                            <th>المسؤول / الجلسة</th>
+                                            <th>ملاحظات</th>
+                                            <th>حذف</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody id="openingCountsTableBody">
+                                        <tr>
+                                            <td colspan="8" class="text-center text-muted py-20">لا توجد مطابقات فتح مسجلة لهذا الشهر بعد.</td>
+                                        </tr>
+                                    </tbody>
+                                </table>
+                            </div>
+                        </div>
                     </div>
                 </div>
             </div>
@@ -1136,6 +1165,16 @@
                                     </label>
                                 </div>
 
+                                <div class="form-group">
+                                    <label for="settingsPosLockMode">نظام منع تكرار عدّ الفتح والغلق (إضافة جوليب POS)</label>
+                                    <select id="settingsPosLockMode">
+                                        <option value="daily">مرة واحدة يومياً (فتح واحد ولا يتكرر قبل الغلق، وغلق واحد لليوم لا يتكرر عند إعادة فتح/غلق نقطة البيع)</option>
+                                        <option value="shift">مرة واحدة لكل وردية (فتح ثم غلق — لا فتح جديد قبل الغلق، ولا غلق متكرر لنفس الوردية)</option>
+                                        <option value="unlimited">مرن / بدون قفل تلقائي (يسمح بإعادة الفتح والغلق يدوياً في أي وقت)</option>
+                                    </select>
+                                    <small class="form-help-text">يتزامن هذا الخيار تلقائياً مع إضافة المتصفح. إذا أخطأت في العدّ يمكنك حذف السجل من جدول «تسوية الكاش» وسيُفتح العدّ فوراً.</small>
+                                </div>
+
                                 <button type="submit" class="btn btn-primary btn-block mt-20">حفظ جميع الإعدادات</button>
                             </form>
                         </div>
@@ -1459,7 +1498,7 @@
                         <div class="guide-module-card">
                             <div class="guide-step-header">
                                 <span class="guide-step-num">🧩</span>
-                                <span class="guide-module-title">إضافة جوليب + طباعة الملصقات + Excel (v2.0)</span>
+                                <span class="guide-module-title">إضافة جوليب + طباعة الملصقات + Excel (v2.3)</span>
                             </div>
                             <p class="text-muted" style="font-size: 12.5px; margin: 0;">عدّ الكاش عند الفتح والغلق، طباعة الملصقات بالباركود/GTIN (مباشرة للمثبّت أو باختيار الجرعة)، شريط قابل للتحريك والتثبيت والإخفاء، وتصدير المنتجات إلى Excel.</p>
                             <a class="btn btn-secondary btn-block" href="downloads/Juleb_POS_Extension.zip" download="Juleb_POS_Extension.zip">تحميل Juleb_POS_Extension.zip</a>

@@ -19,6 +19,9 @@ const POS_SESSION_FILE = path.join(DATA_DIR, "pos_sessions.json");
 const POS_SESSION_TMP_FILE = path.join(DATA_DIR, "pos_sessions.tmp.json");
 const LABEL_RECIPES_FILE = path.join(DATA_DIR, "label_recipes.json");
 const LABEL_RECIPES_TMP_FILE = path.join(DATA_DIR, "label_recipes.tmp.json");
+const LABEL_RECIPES_BACKUP_FILE = path.join(DATA_DIR, "label_recipes.backup.json");
+const LABEL_CATALOG_FILE = path.join(DATA_DIR, "label_catalog.json");
+const LABEL_CATALOG_TMP_FILE = path.join(DATA_DIR, "label_catalog.tmp.json");
 
 if (!fs.existsSync(DATA_DIR)) {
     fs.mkdirSync(DATA_DIR, { recursive: true });
@@ -111,21 +114,23 @@ function writePosSessionEnvelope(activeSession, lastClosed) {
 }
 
 function readLabelRecipesEnvelope() {
-    if (!fs.existsSync(LABEL_RECIPES_FILE)) {
-        return { updatedAt: 0, pinnedRecipes: [], customMedicines: [], printHistory: [], settings: {} };
+    for (const candidate of [LABEL_RECIPES_FILE, LABEL_RECIPES_BACKUP_FILE]) {
+        if (!fs.existsSync(candidate)) continue;
+        try {
+            const parsed = JSON.parse(fs.readFileSync(candidate, "utf8"));
+            return {
+                exists: true,
+                updatedAt: Number(parsed.updatedAt) || fs.statSync(candidate).mtimeMs,
+                pinnedRecipes: Array.isArray(parsed.pinnedRecipes) ? parsed.pinnedRecipes : [],
+                customMedicines: Array.isArray(parsed.customMedicines) ? parsed.customMedicines : [],
+                defaultMedicineEdits: parsed.defaultMedicineEdits && typeof parsed.defaultMedicineEdits === "object" && !Array.isArray(parsed.defaultMedicineEdits) ? parsed.defaultMedicineEdits : {},
+                printHistory: Array.isArray(parsed.printHistory) ? parsed.printHistory : [],
+                pharmacists: Array.isArray(parsed.pharmacists) ? parsed.pharmacists : [],
+                settings: parsed.settings && typeof parsed.settings === "object" ? parsed.settings : {}
+            };
+        } catch (_) {}
     }
-    try {
-        const parsed = JSON.parse(fs.readFileSync(LABEL_RECIPES_FILE, "utf8"));
-        return {
-            updatedAt: Number(parsed.updatedAt) || 0,
-            pinnedRecipes: Array.isArray(parsed.pinnedRecipes) ? parsed.pinnedRecipes : [],
-            customMedicines: Array.isArray(parsed.customMedicines) ? parsed.customMedicines : [],
-            printHistory: Array.isArray(parsed.printHistory) ? parsed.printHistory : [],
-            settings: parsed.settings && typeof parsed.settings === "object" ? parsed.settings : {}
-        };
-    } catch (_) {
-        return { updatedAt: 0, pinnedRecipes: [], customMedicines: [], printHistory: [], settings: {} };
-    }
+    return { exists: false, updatedAt: 0, pinnedRecipes: [], customMedicines: [], defaultMedicineEdits: {}, printHistory: [], pharmacists: [], settings: {} };
 }
 
 function writeLabelRecipesEnvelope(payload) {
@@ -134,11 +139,43 @@ function writeLabelRecipesEnvelope(payload) {
         updatedAt,
         pinnedRecipes: Array.isArray(payload.pinnedRecipes) ? payload.pinnedRecipes : [],
         customMedicines: Array.isArray(payload.customMedicines) ? payload.customMedicines : [],
+        defaultMedicineEdits: payload.defaultMedicineEdits && typeof payload.defaultMedicineEdits === "object" && !Array.isArray(payload.defaultMedicineEdits) ? payload.defaultMedicineEdits : {},
         printHistory: Array.isArray(payload.printHistory) ? payload.printHistory : [],
+        pharmacists: Array.isArray(payload.pharmacists) ? payload.pharmacists : [],
         settings: payload.settings && typeof payload.settings === "object" ? payload.settings : {}
     };
+    if (fs.existsSync(LABEL_RECIPES_FILE)) {
+        try { fs.copyFileSync(LABEL_RECIPES_FILE, LABEL_RECIPES_BACKUP_FILE); } catch (_) {}
+    }
     fs.writeFileSync(LABEL_RECIPES_TMP_FILE, JSON.stringify(out, null, 2), "utf8");
     fs.renameSync(LABEL_RECIPES_TMP_FILE, LABEL_RECIPES_FILE);
+    return updatedAt;
+}
+
+function readLabelCatalogEnvelope() {
+    if (!fs.existsSync(LABEL_CATALOG_FILE)) {
+        return { exists: false, updatedAt: 0, items: [] };
+    }
+    try {
+        const parsed = JSON.parse(fs.readFileSync(LABEL_CATALOG_FILE, "utf8"));
+        return {
+            exists: true,
+            updatedAt: Number(parsed.updatedAt) || fs.statSync(LABEL_CATALOG_FILE).mtimeMs,
+            items: Array.isArray(parsed.items) ? parsed.items : []
+        };
+    } catch (_) {
+        return { exists: false, updatedAt: 0, items: [] };
+    }
+}
+
+function writeLabelCatalogEnvelope(payload) {
+    const updatedAt = Date.now();
+    const out = {
+        updatedAt,
+        items: Array.isArray(payload.items) ? payload.items : []
+    };
+    fs.writeFileSync(LABEL_CATALOG_TMP_FILE, JSON.stringify(out), "utf8");
+    fs.renameSync(LABEL_CATALOG_TMP_FILE, LABEL_CATALOG_FILE);
     return updatedAt;
 }
 
@@ -177,7 +214,7 @@ const server = http.createServer((req, res) => {
     const pathname = decodeURIComponent(parsedUrl.pathname);
 
     if (pathname === "/api/ping" && req.method === "GET") {
-        sendJson(req, res, 200, { ok: true, version: "3.2.0", port: PORT, posBridge: true, labelBridge: true });
+        sendJson(req, res, 200, { ok: true, serverId: "pharmacy-unified-server", version: "3.3.0", unified: true, port: PORT, syncPort: PORT, posBridge: true, labelBridge: true });
         return;
     }
 
@@ -215,6 +252,10 @@ const server = http.createServer((req, res) => {
 
     if (pathname === "/api/label/recipes" && req.method === "GET") {
         const lbl = readLabelRecipesEnvelope();
+        if (parsedUrl.searchParams.get("meta") === "1") {
+            sendJson(req, res, 200, { ok: true, exists: lbl.exists, updatedAt: lbl.updatedAt });
+            return;
+        }
         sendJson(req, res, 200, { ok: true, ...lbl });
         return;
     }
@@ -226,6 +267,28 @@ const server = http.createServer((req, res) => {
                 return;
             }
             const updatedAt = writeLabelRecipesEnvelope(payload);
+            sendJson(req, res, 200, { ok: true, updatedAt });
+        });
+        return;
+    }
+
+    if (pathname === "/api/label/catalog" && req.method === "GET") {
+        const cat = readLabelCatalogEnvelope();
+        if (parsedUrl.searchParams.get("meta") === "1") {
+            sendJson(req, res, 200, { ok: true, exists: cat.exists, updatedAt: cat.updatedAt });
+            return;
+        }
+        sendJson(req, res, 200, { ok: true, ...cat });
+        return;
+    }
+
+    if (pathname === "/api/label/catalog" && req.method === "POST") {
+        readJsonBody(req, (err, payload, status) => {
+            if (err || !payload || typeof payload !== "object") {
+                sendJson(req, res, status === 413 ? 413 : 400, { ok: false, error: err ? err.message : "Invalid JSON body" });
+                return;
+            }
+            const updatedAt = writeLabelCatalogEnvelope(payload);
             sendJson(req, res, 200, { ok: true, updatedAt });
         });
         return;

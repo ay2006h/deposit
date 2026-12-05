@@ -4,7 +4,8 @@ const DEFAULT_SETTINGS = {
     depositAppUrl: "https://deposit-rust-three.vercel.app/",
     labelAppUrl: "https://label.ahesolu.com",
     autoPromptOpen: true,
-    autoPromptClose: true
+    autoPromptClose: true,
+    posLockMode: "daily"
 };
 
 async function getSettings() {
@@ -14,15 +15,41 @@ async function getSettings() {
 
 async function saveSettings(partial) {
     const current = await getSettings();
+    const lockMode = ["daily", "shift", "unlimited"].includes(partial.posLockMode)
+        ? partial.posLockMode
+        : (["daily", "shift", "unlimited"].includes(current.posLockMode) ? current.posLockMode : "daily");
     const next = {
         ...current,
         ...partial,
+        posLockMode: lockMode,
+        autoPromptOpen: partial.autoPromptOpen !== undefined ? Boolean(partial.autoPromptOpen) : current.autoPromptOpen !== false,
+        autoPromptClose: partial.autoPromptClose !== undefined ? Boolean(partial.autoPromptClose) : current.autoPromptClose !== false,
         serverUrl: (partial.serverUrl || current.serverUrl || DEFAULT_SETTINGS.serverUrl).trim().replace(/\/+$/, ""),
         printServerUrl: (partial.printServerUrl || current.printServerUrl || DEFAULT_SETTINGS.printServerUrl).trim().replace(/\/+$/, ""),
         depositAppUrl: (partial.depositAppUrl || current.depositAppUrl || DEFAULT_SETTINGS.depositAppUrl).trim(),
         labelAppUrl: (partial.labelAppUrl || current.labelAppUrl || DEFAULT_SETTINGS.labelAppUrl).trim()
     };
     await chrome.storage.local.set({ pfsSettings: next });
+
+    if (partial.posLockMode !== undefined) {
+        try {
+            const stateRes = await fetchJsonWithTimeout(`${next.serverUrl}/api/state`, {}, 2500);
+            if (stateRes.ok && stateRes.data && stateRes.data.ok) {
+                const st = stateRes.data.exists && stateRes.data.state
+                    ? normalizeState(stateRes.data.state)
+                    : createFreshDefaultState();
+                st.settings.posLockMode = lockMode;
+                st._updatedAt = Date.now();
+                st.currentUser = null;
+                await fetchJsonWithTimeout(`${next.serverUrl}/api/state`, {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ state: st })
+                }, 3000);
+            }
+        } catch (_) {}
+    }
+
     return next;
 }
 
@@ -63,7 +90,8 @@ function createFreshDefaultState() {
             pharmacyLogo: null,
             country: "مصر",
             currencySymbol: "ج.م",
-            allowCustodyFromDrawer: false
+            allowCustodyFromDrawer: false,
+            posLockMode: "daily"
         },
         activeMonth,
         carriedOverBalance: 0,
@@ -73,6 +101,7 @@ function createFreshDefaultState() {
         activeCustodyMonth: activeMonth,
         closedCustodyMonths: [],
         reconciliations: [],
+        posOpeningCounts: [],
         deposits: [],
         closedMonths: [],
         custodyReceived: [],
@@ -99,6 +128,7 @@ function normalizeState(targetState) {
         }
     });
     if (!Array.isArray(targetState.reconciliations)) targetState.reconciliations = [];
+    if (!Array.isArray(targetState.posOpeningCounts)) targetState.posOpeningCounts = [];
     if (!Array.isArray(targetState.deposits)) targetState.deposits = [];
     if (!Array.isArray(targetState.custodyReceived)) targetState.custodyReceived = [];
     if (!Array.isArray(targetState.expenses)) targetState.expenses = [];
@@ -119,6 +149,9 @@ function normalizeState(targetState) {
     if (!targetState.settings) targetState.settings = {};
     if (!targetState.settings.pharmacyName) targetState.settings.pharmacyName = "صيدلية الوفاء النموذجية";
     if (!targetState.settings.currencySymbol) targetState.settings.currencySymbol = "ج.م";
+    if (!["daily", "shift", "unlimited"].includes(targetState.settings.posLockMode)) {
+        targetState.settings.posLockMode = "daily";
+    }
     if (!Array.isArray(targetState.users) || targetState.users.length === 0) {
         targetState.users = [{ id: "user-admin", username: "admin", password: "123", role: "admin" }];
     }
@@ -407,40 +440,88 @@ function mergeCustomMedicines(existingList = [], incomingList = []) {
 }
 
 async function readServerLabelData(settings) {
-    try {
-        const res = await fetchJsonWithTimeout(`${settings.serverUrl}/api/label/recipes`, {}, 2500);
-        if (res.ok && res.data && res.data.ok) {
-            const payload = {
-                updatedAt: Number(res.data.updatedAt) || 0,
-                pinnedRecipes: Array.isArray(res.data.pinnedRecipes) ? res.data.pinnedRecipes : [],
-                customMedicines: Array.isArray(res.data.customMedicines) ? res.data.customMedicines : [],
-                printHistory: Array.isArray(res.data.printHistory) ? res.data.printHistory : [],
-                settings: res.data.settings && typeof res.data.settings === "object" ? res.data.settings : {}
-            };
-            await chrome.storage.local.set({ pfsLabelData: payload });
-            return { serverOnline: true, data: payload };
-        }
-    } catch (_) {}
+    const baseUrls = [settings.serverUrl, settings.printServerUrl].filter(Boolean);
+    let recipesPayload = null;
+    let catalogItems = null;
+    let serverOnline = false;
 
-    const cached = await chrome.storage.local.get(["pfsLabelData"]);
+    for (const base of baseUrls) {
+        try {
+            const [recRes, catRes] = await Promise.allSettled([
+                fetchJsonWithTimeout(`${base}/api/label/recipes`, {}, 2500),
+                fetchJsonWithTimeout(`${base}/api/label/catalog`, {}, 3500)
+            ]);
+            if (recRes.status === "fulfilled" && recRes.value.ok && recRes.value.data && recRes.value.data.ok) {
+                serverOnline = true;
+                const d = recRes.value.data;
+                recipesPayload = {
+                    updatedAt: Number(d.updatedAt) || 0,
+                    pinnedRecipes: Array.isArray(d.pinnedRecipes) ? d.pinnedRecipes : [],
+                    customMedicines: Array.isArray(d.customMedicines) ? d.customMedicines : [],
+                    defaultMedicineEdits: d.defaultMedicineEdits && typeof d.defaultMedicineEdits === "object" && !Array.isArray(d.defaultMedicineEdits) ? d.defaultMedicineEdits : {},
+                    printHistory: Array.isArray(d.printHistory) ? d.printHistory : [],
+                    pharmacists: Array.isArray(d.pharmacists) ? d.pharmacists : [],
+                    settings: d.settings && typeof d.settings === "object" ? d.settings : {}
+                };
+            }
+            if (catRes.status === "fulfilled" && catRes.value.ok && catRes.value.data && catRes.value.data.ok) {
+                if (Array.isArray(catRes.value.data.items)) {
+                    catalogItems = catRes.value.data.items;
+                }
+            }
+            if (serverOnline) break;
+        } catch (_) {}
+    }
+
+    if (recipesPayload) {
+        await chrome.storage.local.set({ pfsLabelData: recipesPayload });
+    }
+    if (catalogItems) {
+        await chrome.storage.local.set({ pfsLabelCatalog: catalogItems });
+    }
+
+    const cached = await chrome.storage.local.get(["pfsLabelData", "pfsLabelCatalog"]);
+    const baseData = recipesPayload || cached.pfsLabelData || {
+        updatedAt: 0,
+        pinnedRecipes: [],
+        customMedicines: [],
+        defaultMedicineEdits: {},
+        printHistory: [],
+        pharmacists: [],
+        settings: {}
+    };
     return {
-        serverOnline: false,
-        data: cached.pfsLabelData || { updatedAt: 0, pinnedRecipes: [], customMedicines: [], printHistory: [], settings: {} }
+        serverOnline,
+        data: {
+            ...baseData,
+            medicineCatalog: Array.isArray(catalogItems) ? catalogItems : (Array.isArray(cached.pfsLabelCatalog) ? cached.pfsLabelCatalog : [])
+        }
     };
 }
 
 async function writeServerLabelData(settings, labelData) {
-    await chrome.storage.local.set({ pfsLabelData: labelData });
-    try {
-        const res = await fetchJsonWithTimeout(`${settings.serverUrl}/api/label/recipes`, {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify(labelData)
-        }, 3500);
-        return Boolean(res.ok && res.data && res.data.ok);
-    } catch (_) {
-        return false;
+    const cleanPayload = {
+        updatedAt: Number(labelData && labelData.updatedAt) || Date.now(),
+        pinnedRecipes: Array.isArray(labelData && labelData.pinnedRecipes) ? labelData.pinnedRecipes : [],
+        customMedicines: Array.isArray(labelData && labelData.customMedicines) ? labelData.customMedicines : [],
+        defaultMedicineEdits: labelData && labelData.defaultMedicineEdits && typeof labelData.defaultMedicineEdits === "object" && !Array.isArray(labelData.defaultMedicineEdits) ? labelData.defaultMedicineEdits : {},
+        printHistory: Array.isArray(labelData && labelData.printHistory) ? labelData.printHistory : [],
+        pharmacists: Array.isArray(labelData && labelData.pharmacists) ? labelData.pharmacists : [],
+        settings: labelData && labelData.settings && typeof labelData.settings === "object" ? labelData.settings : {}
+    };
+    await chrome.storage.local.set({ pfsLabelData: cleanPayload });
+    const baseUrls = [settings.serverUrl, settings.printServerUrl].filter(Boolean);
+    for (const base of baseUrls) {
+        try {
+            const res = await fetchJsonWithTimeout(`${base}/api/label/recipes`, {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify(cleanPayload)
+            }, 3500);
+            if (res.ok && res.data && res.data.ok) return true;
+        } catch (_) {}
     }
+    return false;
 }
 
 async function handleSyncLabelData(payload = {}) {
@@ -448,23 +529,29 @@ async function handleSyncLabelData(payload = {}) {
     const current = await readServerLabelData(settings);
     const existing = current.data;
 
-    // Keep recipes created inside Juleb POS even if label site hasn't pulled them yet
+    // Keep recipes created inside Juleb POS and never wipe server pinnedRecipes with an empty list from an unsynced tab
     const julebPinned = (existing.pinnedRecipes || []).filter(r => r && r.source === "juleb-pos");
     const fromLabelPinned = Array.isArray(payload.pinnedRecipes) ? payload.pinnedRecipes : [];
-    const mergedPinned = mergePinnedRecipeLists(fromLabelPinned, julebPinned, false);
+    const mergedPinned = fromLabelPinned.length === 0 && (existing.pinnedRecipes || []).length > 0
+        ? existing.pinnedRecipes
+        : mergePinnedRecipeLists(fromLabelPinned, julebPinned, false);
 
     const merged = {
         updatedAt: Date.now(),
         pinnedRecipes: mergedPinned,
         customMedicines: mergeCustomMedicines(existing.customMedicines, payload.customMedicines || []),
+        defaultMedicineEdits: { ...(existing.defaultMedicineEdits || {}), ...(payload.defaultMedicineEdits || {}) },
         printHistory: Array.isArray(payload.printHistory) && payload.printHistory.length > 0
-            ? payload.printHistory.slice(0, 100)
+            ? payload.printHistory.slice(0, 300)
             : (existing.printHistory || []),
+        pharmacists: Array.isArray(payload.pharmacists) && payload.pharmacists.length > 0
+            ? payload.pharmacists
+            : (existing.pharmacists || []),
         settings: { ...(existing.settings || {}), ...(payload.settings || {}) }
     };
 
     const savedToServer = await writeServerLabelData(settings, merged);
-    return { ok: true, savedToServer, data: merged };
+    return { ok: true, savedToServer, data: { ...merged, medicineCatalog: existing.medicineCatalog || [] } };
 }
 
 async function handleGetPrinterStatus() {
@@ -545,11 +632,15 @@ async function handleSavePinnedRecipe(recipe = {}) {
         ...existing,
         updatedAt: Date.now(),
         pinnedRecipes: mergedPinned,
-        customMedicines: customMeds
+        customMedicines: customMeds,
+        defaultMedicineEdits: existing.defaultMedicineEdits || {},
+        printHistory: existing.printHistory || [],
+        pharmacists: existing.pharmacists || [],
+        settings: existing.settings || {}
     };
 
     const savedToServer = await writeServerLabelData(settings, updated);
-    return { ok: true, savedToServer, recipe: cleanRecipe, data: updated };
+    return { ok: true, savedToServer, recipe: cleanRecipe, data: { ...updated, medicineCatalog: existing.medicineCatalog || [] } };
 }
 
 async function handlePrintLabelImages(payload = {}) {
@@ -614,13 +705,68 @@ async function handleGetPosContext(payload = {}) {
     if (!activeSession) {
         const localData = await chrome.storage.local.get(["pfsActivePosSession"]);
         activeSession = localData.pfsActivePosSession || null;
-    } else {
-        await chrome.storage.local.set({ pfsActivePosSession: activeSession });
     }
 
     const effectiveState = state || createFreshDefaultState();
+    const openingCounts = Array.isArray(effectiveState.posOpeningCounts) ? effectiveState.posOpeningCounts : [];
+
+    // Reconcile activeSession with deposit's persistent posOpeningCounts (handles delete in deposit!)
+    let activeOpening = null;
+    if (serverOnline && state) {
+        const openCandidates = openingCounts
+            .filter(oc => oc && !oc.closedReconId)
+            .sort((a, b) => getRecordOrderTime(b, "pos-open-") - getRecordOrderTime(a, "pos-open-"));
+        activeOpening = openCandidates[0] || null;
+
+        if (activeSession && activeSession.id) {
+            const matchInDb = openingCounts.find(oc => oc && oc.id === activeSession.id);
+            if (!matchInDb || matchInDb.closedReconId) {
+                activeSession = activeOpening || null;
+                if (!activeSession) {
+                    await chrome.storage.local.remove(["pfsActivePosSession"]);
+                }
+            }
+        } else if (activeOpening) {
+            activeSession = activeOpening;
+        }
+    } else {
+        activeOpening = activeSession;
+    }
+
+    if (activeSession) {
+        await chrome.storage.local.set({ pfsActivePosSession: activeSession });
+    }
+
+    const sortedOpenToday = openingCounts
+        .filter(oc => oc && oc.date === dateStr)
+        .sort((a, b) => getRecordOrderTime(b, "pos-open-") - getRecordOrderTime(a, "pos-open-"));
+    const todayOpeningCount = sortedOpenToday[0] || null;
+
+    const allRecons = Array.isArray(effectiveState.reconciliations) ? effectiveState.reconciliations : [];
+    const sortedReconsDesc = [...allRecons].sort((a, b) => {
+        if ((b.date || "") !== (a.date || "")) return (b.date || "").localeCompare(a.date || "");
+        return getRecordOrderTime(b, "recon-") - getRecordOrderTime(a, "recon-");
+    });
+    const todayClosingRecon = sortedReconsDesc.find(r => r && r.date === dateStr) || null;
+    const latestRecon = sortedReconsDesc[0] || null;
+
+    const reconciledSessionIdsSet = new Set();
+    allRecons.forEach(r => {
+        const ref = r && r.posSessionRef;
+        if (!ref) return;
+        if (ref.sessionId) reconciledSessionIdsSet.add(Number(ref.sessionId));
+        if (Array.isArray(ref.includedSessionIds)) {
+            ref.includedSessionIds.forEach(sid => {
+                if (sid) reconciledSessionIdsSet.add(Number(sid));
+            });
+        }
+    });
+
     const shiftCtx = computeShiftCashContext(effectiveState, dateStr, timeStr);
     const monthId = dateStr.substring(0, 7);
+    const posLockMode = (state && state.settings && ["daily", "shift", "unlimited"].includes(state.settings.posLockMode))
+        ? state.settings.posLockMode
+        : (settings.posLockMode || "daily");
 
     return {
         ok: true,
@@ -629,7 +775,14 @@ async function handleGetPosContext(payload = {}) {
         depositAppUrl: settings.depositAppUrl,
         autoPromptOpen: settings.autoPromptOpen !== false,
         autoPromptClose: settings.autoPromptClose !== false,
+        posLockMode,
         activeSession,
+        activeOpening,
+        todayOpeningCount,
+        todayClosingRecon,
+        reconciledSessionIds: Array.from(reconciledSessionIdsSet),
+        lastReconTimestamp: latestRecon ? (Number(latestRecon.createdAt) || Number(latestRecon.timestamp) || null) : null,
+        lastReconDate: latestRecon ? (latestRecon.date || null) : null,
         prevShiftCash: shiftCtx.prevShiftCash,
         shiftDeposits: shiftCtx.shiftDeposits,
         shiftDrawerExpenses: shiftCtx.shiftDrawerExpenses,
@@ -642,36 +795,109 @@ async function handleGetPosContext(payload = {}) {
 
 async function handleSaveOpeningCount(payload) {
     const settings = await getSettings();
+    const now = new Date();
+    const nowMs = Date.now();
+    const dateStr = payload.date || getLocalDateString(now);
+    const timeStr = payload.time || `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
+    const monthId = dateStr.substring(0, 7);
+    const openingCash = Number(payload.openingCash) || 0;
+    const timestamp = new Date(`${dateStr}T${timeStr}`).getTime() || nowMs;
+
     const sessionRecord = {
-        id: payload.id || `pos-open-${Date.now()}`,
+        id: payload.id || `pos-open-${nowMs}`,
+        createdAt: nowMs,
+        monthId,
+        timestamp,
         posSessionId: payload.posSessionId || null,
         posSessionName: payload.posSessionName || null,
         configId: payload.configId || null,
         cashierName: payload.cashierName || "كاشير جوليب",
-        openedAt: payload.openedAt || Date.now(),
-        date: payload.date || getLocalDateString(),
-        time: payload.time || `${String(new Date().getHours()).padStart(2, "0")}:${String(new Date().getMinutes()).padStart(2, "0")}`,
-        openingCash: Number(payload.openingCash) || 0,
+        openedAt: payload.openedAt || nowMs,
+        date: dateStr,
+        time: timeStr,
+        openingCash,
+        expectedCash: openingCash,
+        difference: 0,
+        status: "متطابق",
         denominations: payload.denominations || {},
         notes: payload.notes || "",
-        sourceUrl: payload.sourceUrl || ""
+        source: "juleb-pos",
+        sourceUrl: payload.sourceUrl || "",
+        closedReconId: null
     };
+
+    let savedToDb = false;
+    let dbError = null;
+    try {
+        const stateRes = await fetchJsonWithTimeout(`${settings.serverUrl}/api/state`, {}, 3500);
+        if (stateRes.ok && stateRes.data && stateRes.data.ok) {
+            const state = stateRes.data.exists && stateRes.data.state
+                ? normalizeState(stateRes.data.state)
+                : createFreshDefaultState();
+
+            if (isCashMonthClosed(state, monthId)) {
+                return { ok: false, error: `عذراً! شهر (${monthId}) مقفّل ومغلق في نظام الصيدلية المالي.` };
+            }
+
+            const shiftCtx = computeShiftCashContext(state, dateStr, timeStr);
+            const expectedCash = Number(shiftCtx.prevShiftCash) || 0;
+            const difference = openingCash - expectedCash;
+            let status = "متطابق";
+            if (difference > 0.005) status = "زيادة";
+            else if (difference < -0.005) status = "عجز";
+
+            sessionRecord.expectedCash = expectedCash;
+            sessionRecord.difference = difference;
+            sessionRecord.status = status;
+
+            state.posOpeningCounts.push(sessionRecord);
+            state.activityLogs.push({
+                id: `log-open-${nowMs}`,
+                timestamp: nowMs,
+                username: sessionRecord.cashierName,
+                action: "مطابقة فتح الدرج (جوليب POS)",
+                details: `فتح الدرج يوم ${dateStr} ${timeStr}: المتوقع ${expectedCash.toFixed(2)}، المعدود ${openingCash.toFixed(2)}، الفارق ${difference.toFixed(2)} (${status}).`
+            });
+            delete state._isUntouchedDefault;
+            state._updatedAt = nowMs;
+            state.currentUser = null;
+
+            const saveRes = await fetchJsonWithTimeout(`${settings.serverUrl}/api/state`, {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ state })
+            }, 4000);
+            if (saveRes.ok && saveRes.data && saveRes.data.ok) {
+                savedToDb = true;
+            } else {
+                dbError = (saveRes.data && saveRes.data.error) || `HTTP ${saveRes.status}`;
+            }
+        }
+    } catch (err) {
+        dbError = err.message;
+    }
 
     await chrome.storage.local.set({ pfsActivePosSession: sessionRecord });
 
+    let savedToBridge = false;
     try {
         const res = await fetchJsonWithTimeout(`${settings.serverUrl}/api/pos/session-open`, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify(sessionRecord)
-        }, 3500);
-        if (res.ok && res.data && res.data.ok) {
-            return { ok: true, savedToServer: true, session: sessionRecord };
-        }
-        return { ok: false, savedToServer: false, session: sessionRecord, error: (res.data && res.data.error) || `HTTP ${res.status}` };
+        }, 2500);
+        if (res.ok && res.data && res.data.ok) savedToBridge = true;
     } catch (err) {
-        return { ok: false, savedToServer: false, session: sessionRecord, error: err.message };
+        if (!dbError) dbError = err.message;
     }
+
+    return {
+        ok: savedToDb || savedToBridge,
+        savedToServer: savedToDb || savedToBridge,
+        savedToDb,
+        session: sessionRecord,
+        error: dbError
+    };
 }
 
 async function handleSaveClosingRecon(payload) {
@@ -718,9 +944,21 @@ async function handleSaveClosingRecon(payload) {
     const nowMs = Date.now();
     const timestamp = new Date(`${dateStr}T${timeStr}`).getTime() || nowMs;
     const performedBy = payload.cashierName || "جوليب POS";
+    const includedSessionIds = Array.isArray(payload.includedSessionIds)
+        ? payload.includedSessionIds.map(Number).filter(n => !isNaN(n) && n > 0)
+        : (payload.posSessionId ? [Number(payload.posSessionId)] : []);
+    const includedSessionsSummary = Array.isArray(payload.includedSessionsSummary)
+        ? payload.includedSessionsSummary
+        : [];
 
     const noteParts = [];
-    if (payload.posSessionName) noteParts.push(`جلسة جوليب: ${payload.posSessionName}`);
+    if (includedSessionsSummary.length > 1) {
+        const namesPreview = includedSessionsSummary.slice(0, 4).map(s => `${s.name || "POS"}(${s.cashierName || "-"})`).join("، ");
+        const extraTxt = includedSessionsSummary.length > 4 ? ` +${includedSessionsSummary.length - 4}` : "";
+        noteParts.push(`جلسات جوليب (${includedSessionsSummary.length}): ${namesPreview}${extraTxt}`);
+    } else if (payload.posSessionName) {
+        noteParts.push(`جلسة جوليب: ${payload.posSessionName}`);
+    }
     if (openingCash !== null) noteParts.push(`افتتاحي: ${openingCash.toFixed(2)}`);
     noteParts.push(`إجمالي الدرج عند الغلق: ${closingCash.toFixed(2)}`);
     if (payload.notes) noteParts.push(payload.notes);
@@ -745,22 +983,32 @@ async function handleSaveClosingRecon(payload) {
         baselineSource,
         denominations: payload.denominations || {},
         posSessionRef: {
-            sessionId: payload.posSessionId || null,
+            sessionId: payload.posSessionId || includedSessionIds[0] || null,
             sessionName: payload.posSessionName || null,
             configId: payload.configId || null,
+            includedSessionIds,
+            includedSessionsSummary,
             extractionMethod: payload.extractionMethod || "manual"
         }
     };
 
     state.reconciliations.push(reconRecord);
+    state.posOpeningCounts.forEach(oc => {
+        if (oc && !oc.closedReconId) {
+            oc.closedReconId = reconRecord.id;
+            oc.closedAt = nowMs;
+        }
+    });
     state.posSessions.push({
         id: `pos-sess-${nowMs}`,
         closedAt: nowMs,
         date: dateStr,
         time: timeStr,
-        posSessionId: payload.posSessionId || null,
+        posSessionId: payload.posSessionId || includedSessionIds[0] || null,
         posSessionName: payload.posSessionName || null,
         configId: payload.configId || null,
+        includedSessionIds,
+        includedSessionsSummary,
         cashierName: performedBy,
         openingCash,
         closingCash,
@@ -855,17 +1103,27 @@ async function handleCheckServerUpdate(payload = {}) {
     }
 
     if (force || !cachedRemoteManifest.data || now - cachedRemoteManifest.fetchedAt > 10 * 60 * 1000) {
-        try {
-            const baseDeposit = settings.depositAppUrl.replace(/\/+$/, "");
-            const mRes = await fetchJsonWithTimeout(`${baseDeposit}/downloads/server_version.json?t=${now}`, {}, 3000);
-            if (mRes.ok && mRes.data && mRes.data.latestVersion) {
-                cachedRemoteManifest = { fetchedAt: now, data: mRes.data };
+        const baseDeposit = settings.depositAppUrl.replace(/\/+$/, "");
+        const baseLabel = (settings.labelAppUrl || "https://label.ahesolu.com").replace(/\/+$/, "");
+        const [depRes, lblRes] = await Promise.allSettled([
+            fetchJsonWithTimeout(`${baseDeposit}/downloads/server_version.json?t=${now}`, {}, 3000),
+            fetchJsonWithTimeout(`${baseLabel}/downloads/server_version.json?t=${now}`, {}, 3000)
+        ]);
+        let bestManifest = cachedRemoteManifest.data;
+        for (const r of [depRes, lblRes]) {
+            if (r.status === "fulfilled" && r.value.ok && r.value.data && r.value.data.latestVersion) {
+                if (!bestManifest || compareSemver(r.value.data.latestVersion, bestManifest.latestVersion) > 0) {
+                    bestManifest = r.value.data;
+                }
             }
-        } catch (_) {}
+        }
+        if (bestManifest) {
+            cachedRemoteManifest = { fetchedAt: now, data: bestManifest };
+        }
     }
 
     const manifest = cachedRemoteManifest.data || {
-        latestVersion: "3.2.0",
+        latestVersion: "3.3.0",
         downloadUrl: "https://deposit-rust-three.vercel.app/downloads/Pharmacy_Local_Server.bat",
         changelog: ""
     };

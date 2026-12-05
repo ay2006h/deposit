@@ -126,7 +126,7 @@
         <button class="btn-primary" id="btnExportModal">📊 تصدير المنتجات Excel</button>
     </div>
     <div class="btn-row">
-        <button class="btn-accent" id="btnPaymentsModal">💳 طرق الدفع اليوم (حسب المستخدم)</button>
+        <button class="btn-accent" id="btnPaymentsModal">💳 المبيعات (يومي / شهري / الأشهر السابقة)</button>
     </div>
     <div class="btn-row">
         <button class="btn-secondary" id="btnOpenPosModal">💰 عدّ كاش الفتح</button>
@@ -157,6 +157,18 @@
             <input type="checkbox" id="autoPromptOpenChk" checked>
             فتح عدّاد البداية تلقائياً عند دخول نقطة البيع
         </label>
+
+        <label class="chk">
+            <input type="checkbox" id="autoPromptCloseChk" checked>
+            اعتراض زر غلق الجلسة في جوليب لعدّ الكاش
+        </label>
+
+        <label for="posLockModeSelect">نظام منع تكرار عدّ الفتح والغلق</label>
+        <select id="posLockModeSelect" style="width:100%;padding:6px 8px;border-radius:7px;border:1px solid rgba(148,163,184,0.3);background:#020617;color:#f8fafc;font-size:11.5px;">
+            <option value="daily">مرة واحدة يومياً (لا فتح قبل الغلق، ولا غلق متكرر لليوم)</option>
+            <option value="shift">مرة واحدة لكل وردية (لا فتح قبل الغلق، ولا غلق متكرر لنفس الوردية)</option>
+            <option value="unlimited">مرن / بدون قفل تلقائي (متاح دائماً يدوياً)</option>
+        </select>
 
         <div class="btn-row" style="margin-top:10px;margin-bottom:0;">
             <button class="btn-primary" id="btnSaveSettings">حفظ الإعدادات</button>
