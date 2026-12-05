@@ -84,7 +84,7 @@ window.testLocalSyncServer = async function() {
     return false;
 };
 
-const EXPECTED_SERVER_VERSION = "3.3.0";
+const EXPECTED_SERVER_VERSION = "3.3.1";
 const SIBLING_SERVER_VERSION_URL = "https://label.ahesolu.com/downloads/server_version.json";
 let _serverUpdateBannerShown = false;
 let _lastVersionCheckAt = 0;
@@ -124,18 +124,20 @@ async function checkLocalServerVersionUpdate(force = false) {
         }
     } catch (_) {}
 
-    if (runningVersion === null) {
-        try {
-            const stRes = await fetchWithTimeout("http://127.0.0.1:9123/status", {}, 1200);
-            if (stRes.ok) {
-                const stJson = await stRes.json();
-                if (stJson && stJson.status === "online") {
+    let printUnified = false;
+    try {
+        const stRes = await fetchWithTimeout("http://127.0.0.1:9123/status", {}, 1200);
+        if (stRes.ok) {
+            const stJson = await stRes.json();
+            if (stJson && stJson.status === "online") {
+                printUnified = Boolean(stJson.unified || stJson.serverId === "pharmacy-unified-server");
+                if (runningVersion === null) {
                     runningVersion = String(stJson.version || (stJson.config && stJson.config.version) || "3.0.0");
-                    isUnified = Boolean(stJson.unified || stJson.serverId === "pharmacy-unified-server");
+                    isUnified = printUnified;
                 }
             }
-        } catch (_) {}
-    }
+        }
+    } catch (_) {}
 
     if (runningVersion === null) return;
 
@@ -167,9 +169,13 @@ async function checkLocalServerVersionUpdate(force = false) {
     if (compareSemver(runningVersion, latestVersion) < 0 || !isUnified) {
         if (!window._serverUpdateDismissed) {
             if (detailsEl) {
-                detailsEl.textContent = !isUnified
-                    ? `(الإصدار الحالي على جهازك قديم/غير موحّد: v${runningVersion} ← السيرفر الموحّد الجديد: v${latestVersion})`
-                    : `(الإصدار الحالي على جهازك: v${runningVersion} ← الإصدار الجديد: v${latestVersion})`;
+                if (!isUnified && printUnified) {
+                    detailsEl.textContent = `(يوجد سيرفر قديم لا يزال يشغّل المنفذ 8080 بجانب السيرفر الموحّد — نزّل وشغّل Pharmacy_Local_Server.bat v${latestVersion} لإغلاق النسخة القديمة وتوحيد المنفذين تلقائياً)`;
+                } else {
+                    detailsEl.textContent = !isUnified
+                        ? `(الإصدار الحالي على جهازك قديم/غير موحّد: v${runningVersion} ← السيرفر الموحّد الجديد: v${latestVersion})`
+                        : `(الإصدار الحالي على جهازك: v${runningVersion} ← الإصدار الجديد: v${latestVersion})`;
+                }
             }
             if (dlLinkEl) dlLinkEl.href = downloadUrl;
             bannerEl.style.display = "flex";

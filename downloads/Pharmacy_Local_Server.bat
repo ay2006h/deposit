@@ -1,6 +1,6 @@
-<# : Pharmacy Unified Sync & Print Server (Batch launcher - ASCII only)
+<# : Pharmacy Unified Sync and Print Server (Batch launcher - ASCII only)
 @echo off
-title Pharmacy Unified Sync & Print Server (Ports 8080 & 9123)
+title Pharmacy Unified Sync ^& Print Server (Ports 8080 ^& 9123)
 cd /d "%~dp0"
 set "PFS_SELF=%~f0"
 set "PFS_LAUNCH_DIR=%~dp0"
@@ -14,7 +14,7 @@ $ErrorActionPreference = "Continue"
 try { [Console]::OutputEncoding = [System.Text.Encoding]::UTF8 } catch {}
 
 $serverId = "pharmacy-unified-server"
-$serverVersion = "3.3.0"
+$serverVersion = "3.3.1"
 $syncPort = if ($env:PFS_PORT_SYNC) { [int]$env:PFS_PORT_SYNC } else { 8080 }
 $printPort = if ($env:PFS_PORT_PRINT) { [int]$env:PFS_PORT_PRINT } else { 9123 }
 $versionManifestUrls = @(
@@ -69,6 +69,8 @@ function Disable-UnifiedAutoStart {
                 $legacyPath = Join-Path $startupDir $legacyName
                 if (Test-Path $legacyPath) { Remove-Item -Path $legacyPath -Force -ErrorAction SilentlyContinue }
             }
+            Get-ChildItem -Path $startupDir -Filter "*Pharmacy*Local*Server*" -ErrorAction SilentlyContinue |
+                ForEach-Object { Remove-Item -Path $_.FullName -Force -ErrorAction SilentlyContinue }
         }
     } catch {}
     try {
@@ -100,15 +102,34 @@ if ($env:PFS_UNIFIED_DAEMON -ne "1") {
     try { Invoke-RestMethod -Method Post -Uri "http://127.0.0.1:$printPort/shutdown" -TimeoutSec 1 -ErrorAction SilentlyContinue | Out-Null } catch {}
     try { Invoke-RestMethod -Method Post -Uri "http://127.0.0.1:$syncPort/api/shutdown" -TimeoutSec 1 -ErrorAction SilentlyContinue | Out-Null } catch {}
     try {
+        $ancestorIds = New-Object 'System.Collections.Generic.HashSet[int]'
+        $curPid = $PID
+        for ($hop = 0; $hop -lt 10; $hop++) {
+            [void]$ancestorIds.Add($curPid)
+            $pObj = Get-CimInstance Win32_Process -Filter "ProcessId=$curPid" -ErrorAction SilentlyContinue
+            if (-not $pObj -or -not $pObj.ParentProcessId -or $pObj.ParentProcessId -le 0) { break }
+            $curPid = [int]$pObj.ParentProcessId
+        }
         Get-CimInstance Win32_Process -ErrorAction SilentlyContinue |
             Where-Object {
-                $_.ProcessId -ne $PID -and
-                $_.Name -match "powershell|pwsh" -and
-                ($_.CommandLine -match "AHL_Print_Service\.ps1|Pharmacy_Unified_Service\.ps1|Pharmacy_Local_Server\.bat|server\.ps1")
+                (-not $ancestorIds.Contains([int]$_.ProcessId)) -and
+                (
+                    ($_.Name -match "powershell|pwsh" -and $_.CommandLine -match "AHL_Print_Service\.ps1|Pharmacy_Unified_Service\.ps1|Pharmacy_Local_Server|AHL_Print_Server|PS_SERVER_START|SELF_FILE|PFS_SELF|PFS_UNIFIED_DAEMON|server\.ps1") -or
+                    ($_.Name -match "^cmd(\.exe)?$" -and $_.CommandLine -match "Pharmacy_Local_Server|AHL_Print_Server") -or
+                    ($_.Name -match "^node(\.exe)?$" -and $_.CommandLine -match "Pharmacy_Node_Server\.js") -or
+                    ($_.Name -match "^pythonw?(\.exe)?$" -and $_.CommandLine -match "printer_service\.py")
+                )
             } |
             ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
     } catch {}
-    Start-Sleep -Milliseconds 450
+    for ($w = 0; $w -lt 10; $w++) {
+        $busySync = $false
+        $busyPrint = $false
+        try { Invoke-RestMethod -Uri "http://127.0.0.1:$syncPort/api/ping" -TimeoutSec 1 -ErrorAction Stop | Out-Null; $busySync = $true } catch {}
+        try { Invoke-RestMethod -Uri "http://127.0.0.1:$printPort/status" -TimeoutSec 1 -ErrorAction Stop | Out-Null; $busyPrint = $true } catch {}
+        if (-not $busySync -and -not $busyPrint) { break }
+        Start-Sleep -Milliseconds 250
+    }
 
     $launchDir = if ($env:PFS_LAUNCH_DIR) { $env:PFS_LAUNCH_DIR.TrimEnd('\') } else { (Get-Location).Path }
     $legacyDataDir = Join-Path $launchDir "data"
@@ -160,7 +181,7 @@ sh.Run "powershell.exe -NoProfile -ExecutionPolicy Bypass -Sta -WindowStyle Hidd
 
     $stopContent = @"
 @echo off
-powershell -NoProfile -ExecutionPolicy Bypass -Command "try { Invoke-RestMethod -Method Post -Uri 'http://127.0.0.1:$syncPort/api/shutdown' -TimeoutSec 1 | Out-Null } catch {}; try { Invoke-RestMethod -Method Post -Uri 'http://127.0.0.1:$printPort/shutdown' -TimeoutSec 1 | Out-Null } catch {}; Get-CimInstance Win32_Process | Where-Object { `$_.CommandLine -match 'Pharmacy_Unified_Service\.ps1' } | ForEach-Object { Stop-Process -Id `$_.ProcessId -Force -ErrorAction SilentlyContinue }"
+powershell -NoProfile -ExecutionPolicy Bypass -Command "try { Invoke-RestMethod -Method Post -Uri 'http://127.0.0.1:$syncPort/api/shutdown' -TimeoutSec 1 | Out-Null } catch {}; try { Invoke-RestMethod -Method Post -Uri 'http://127.0.0.1:$printPort/shutdown' -TimeoutSec 1 | Out-Null } catch {}; Get-CimInstance Win32_Process | Where-Object { `$_.CommandLine -match 'Pharmacy_Unified_Service\.ps1|AHL_Print_Service\.ps1|Pharmacy_Local_Server|AHL_Print_Server|PS_SERVER_START|SELF_FILE|Pharmacy_Node_Server\.js|printer_service\.py' } | ForEach-Object { Stop-Process -Id `$_.ProcessId -Force -ErrorAction SilentlyContinue }"
 echo Pharmacy Unified Server stopped.
 timeout /t 2 >nul
 "@
@@ -186,13 +207,13 @@ timeout /t 2 >nul
         if (-not $syncOk) {
             try {
                 $r1 = Invoke-RestMethod -Uri "http://127.0.0.1:$syncPort/api/ping" -TimeoutSec 1 -ErrorAction Stop
-                if ($r1 -and $r1.ok) { $syncOk = $true }
+                if ($r1 -and $r1.ok -and $r1.serverId -eq $serverId -and $r1.version -eq $serverVersion -and $r1.labelBridge) { $syncOk = $true }
             } catch {}
         }
         if (-not $printOk) {
             try {
                 $r2 = Invoke-RestMethod -Uri "http://127.0.0.1:$printPort/status" -TimeoutSec 1 -ErrorAction Stop
-                if ($r2 -and $r2.status -eq "online") {
+                if ($r2 -and $r2.status -eq "online" -and $r2.version -eq $serverVersion) {
                     $printOk = $true
                     $detectedPrinter = $r2.config.printer
                 }

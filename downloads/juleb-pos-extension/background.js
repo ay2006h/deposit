@@ -1089,8 +1089,12 @@ async function handleCheckServerUpdate(payload = {}) {
     const printOnline = Boolean(ping.printOk);
 
     let runningVersion = null;
-    if (syncOnline && ping.data && ping.data.version) {
+    let legacySyncConflict = false;
+    if (syncOnline && ping.data && ping.data.version && ping.data.labelBridge) {
         runningVersion = String(ping.data.version);
+    } else if (syncOnline) {
+        runningVersion = "1.0.0";
+        if (printOnline) legacySyncConflict = true;
     } else if (printOnline) {
         try {
             const st = await fetchJsonWithTimeout(`${settings.printServerUrl}/status`, {}, 1500);
@@ -1098,8 +1102,6 @@ async function handleCheckServerUpdate(payload = {}) {
                 runningVersion = String(st.data.version || (st.data.config && st.data.config.version) || "3.0.0");
             }
         } catch (_) {}
-    } else if (syncOnline) {
-        runningVersion = "1.0.0";
     }
 
     if (force || !cachedRemoteManifest.data || now - cachedRemoteManifest.fetchedAt > 10 * 60 * 1000) {
@@ -1123,19 +1125,20 @@ async function handleCheckServerUpdate(payload = {}) {
     }
 
     const manifest = cachedRemoteManifest.data || {
-        latestVersion: "3.3.0",
+        latestVersion: "3.3.1",
         downloadUrl: "https://deposit-rust-three.vercel.app/downloads/Pharmacy_Local_Server.bat",
         changelog: ""
     };
 
     const updateAvailable = Boolean(
-        runningVersion !== null && compareSemver(runningVersion, manifest.latestVersion) < 0
+        runningVersion !== null && (compareSemver(runningVersion, manifest.latestVersion) < 0 || legacySyncConflict)
     );
 
     return {
         ok: true,
         syncOnline,
         printOnline,
+        legacySyncConflict,
         runningVersion,
         latestVersion: manifest.latestVersion,
         downloadUrl: manifest.downloadUrl,

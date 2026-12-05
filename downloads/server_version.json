@@ -1,7 +1,7 @@
 {
   "serverId": "pharmacy-unified-server",
-  "latestVersion": "3.3.0",
-  "minVersion": "3.3.0",
+  "latestVersion": "3.3.1",
+  "minVersion": "3.3.1",
   "releasedAt": "2026-12-05",
   "downloadUrl": "https://deposit-rust-three.vercel.app/downloads/Pharmacy_Local_Server.bat",
   "mirrorDownloadUrl": "https://label.ahesolu.com/downloads/Pharmacy_Local_Server.bat",
