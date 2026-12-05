@@ -658,6 +658,18 @@
         return `${getLocalDateStr(d)} ${getLocalTimeStr(d)}`;
     }
 
+    function parseOdooUtcDateToLocalStr(odooDateStr) {
+        const d = parseOdooUtcDateObj(odooDateStr);
+        if (!d) return odooDateStr ? String(odooDateStr).substring(0, 10) : "";
+        return getLocalDateStr(d);
+    }
+
+    function addDaysToIsoDate(dateStr, deltaDays) {
+        const d = new Date(`${dateStr}T12:00:00`);
+        d.setDate(d.getDate() + deltaDays);
+        return getLocalDateStr(d);
+    }
+
     async function extractAllSessionsForClosing(ctx, scopeMode = "branch") {
         const [branch, activeInfo] = await Promise.all([
             resolvePosBranchContext(),
@@ -3249,6 +3261,18 @@
         };
     }
 
+    async function safeReadGroup(model, domain, aggFields, plainFields, groupby) {
+        try {
+            return await odooCallKw(model, "read_group", [domain, aggFields, groupby], { lazy: false });
+        } catch (_) {
+            try {
+                return await odooCallKw(model, "read_group", [domain, plainFields, groupby], { lazy: false });
+            } catch (__) {
+                return null;
+            }
+        }
+    }
+
     async function fetchMonthlySalesSummary(yearMonth, branchOnly = true, includeBreakdown = true) {
         const branch = await resolvePosBranchContext();
         const { ordMeta, payMeta } = await getPosOrderAndPaymentMeta();
@@ -3266,41 +3290,47 @@
         }
 
         const payDateField = (payMeta && payMeta.payment_date) ? "payment_date" : "create_date";
-        const payDomain = [
-            [payDateField, ">=", bounds.startUtc],
-            [payDateField, "<=", bounds.endUtc]
-        ];
-        if (payMeta && payMeta.pos_order_id) {
-            payDomain.push(["pos_order_id.state", "!=", "cancel"]);
-            if (branchOnly && branch && Array.isArray(branch.branchConfigIds) && branch.branchConfigIds.length > 0) {
-                payDomain.push(["pos_order_id.config_id", "in", branch.branchConfigIds]);
-            } else if (branchOnly && branch && branch.configId) {
-                payDomain.push(["pos_order_id.config_id", "=", branch.configId]);
+        const buildPayDomain = (useSessionConfig = false) => {
+            const d = [
+                [payDateField, ">=", bounds.startUtc],
+                [payDateField, "<=", bounds.endUtc]
+            ];
+            if (payMeta && payMeta.pos_order_id) {
+                d.push(["pos_order_id.state", "!=", "cancel"]);
             }
-        }
+            if (branchOnly && branch) {
+                const cfgIds = (Array.isArray(branch.branchConfigIds) && branch.branchConfigIds.length > 0)
+                    ? branch.branchConfigIds
+                    : (branch.configId ? [branch.configId] : []);
+                if (cfgIds.length > 0) {
+                    if (!useSessionConfig && payMeta && payMeta.pos_order_id) {
+                        d.push(["pos_order_id.config_id", "in", cfgIds]);
+                    } else if (payMeta && payMeta.session_id) {
+                        d.push(["session_id.config_id", "in", cfgIds]);
+                    }
+                }
+            }
+            return d;
+        };
 
         const pmRowsPromise = odooCallKw("pos.payment.method", "search_read", [[]], {
             fields: ["id", "name", "is_cash_count"]
         }).catch(() => []);
 
-        const payGroupPromise = odooCallKw("pos.payment", "read_group", [
-            payDomain,
-            ["payment_method_id", "amount:sum"],
-            ["payment_method_id"]
-        ], { lazy: false }).catch(() => null);
+        const payGroupPromise = (async () => {
+            const res1 = await safeReadGroup("pos.payment", buildPayDomain(false), ["payment_method_id", "amount:sum"], ["payment_method_id", "amount"], ["payment_method_id"]);
+            if (res1 !== null) return res1;
+            return await safeReadGroup("pos.payment", buildPayDomain(true), ["payment_method_id", "amount:sum"], ["payment_method_id", "amount"], ["payment_method_id"]);
+        })();
 
-        const ordTotalPromise = odooCallKw("pos.order", "read_group", [
-            ordDomain,
-            ["amount_total:sum"],
-            []
-        ], { lazy: false }).catch(() => null);
+        const ordTotalPromise = safeReadGroup("pos.order", ordDomain, ["amount_total:sum"], ["amount_total"], []);
 
         const cashierField = (ordMeta && ordMeta.employee_id) ? "employee_id" : "user_id";
         const userGroupPromise = includeBreakdown
-            ? odooCallKw("pos.order", "read_group", [ordDomain, [cashierField, "amount_total:sum"], [cashierField]], { lazy: false }).catch(() => [])
+            ? safeReadGroup("pos.order", ordDomain, [cashierField, "amount_total:sum"], [cashierField, "amount_total"], [cashierField]).then(r => r || [])
             : Promise.resolve([]);
         const dayGroupPromise = includeBreakdown
-            ? odooCallKw("pos.order", "read_group", [ordDomain, ["amount_total:sum"], ["date_order:day"]], { lazy: false }).catch(() => [])
+            ? safeReadGroup("pos.order", ordDomain, ["amount_total:sum"], ["amount_total"], ["date_order:day"]).then(r => r || [])
             : Promise.resolve([]);
 
         const [pmRows, payGroups, ordTotalGroups, userGroups, dayGroups] = await Promise.all([

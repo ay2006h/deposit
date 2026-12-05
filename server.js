@@ -206,7 +206,7 @@ const server = http.createServer((req, res) => {
     const pathname = decodeURIComponent(parsedUrl.pathname);
 
     if (pathname === "/api/ping" && req.method === "GET") {
-        sendJson(req, res, 200, { ok: true, version: "3.2.0", port: PORT, posBridge: true, labelBridge: true });
+        sendJson(req, res, 200, { ok: true, serverId: "pharmacy-unified-server", version: "3.3.1", unified: true, port: PORT, posBridge: true, labelBridge: true });
         return;
     }
 

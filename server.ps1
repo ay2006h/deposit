@@ -119,7 +119,7 @@ try {
         $PathName = [System.Uri]::UnescapeDataString($Req.Url.AbsolutePath)
 
         if ($PathName -eq "/api/ping" -and $Req.HttpMethod -eq "GET") {
-            Send-JsonResponse $Res 200 "{`"ok`":true,`"version`":`"3.2.0`",`"port`":$Port,`"posBridge`":true,`"labelBridge`":true}"
+            Send-JsonResponse $Res 200 "{`"ok`":true,`"serverId`":`"pharmacy-unified-server`",`"version`":`"3.3.1`",`"unified`":true,`"port`":$Port,`"posBridge`":true,`"labelBridge`":true}"
             continue
         }
 

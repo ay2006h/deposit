@@ -170,7 +170,7 @@ class PharmacyRequestHandler(SimpleHTTPRequestHandler):
     def do_GET(self):
         parsed = urlparse(self.path)
         if parsed.path == "/api/ping":
-            self.send_json(200, {"ok": True, "version": "3.2.0", "port": PORT, "posBridge": True, "labelBridge": True})
+            self.send_json(200, {"ok": True, "serverId": "pharmacy-unified-server", "version": "3.3.1", "unified": True, "port": PORT, "posBridge": True, "labelBridge": True})
             return
         if parsed.path == "/api/pos/session":
             pos = read_pos_session()
