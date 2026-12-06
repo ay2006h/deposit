@@ -1130,7 +1130,7 @@ async function handleCheckServerUpdate(payload = {}) {
 
     const manifest = cachedRemoteManifest.data || {
         latestVersion: "3.4.0",
-        latestExtensionVersion: "2.4.0",
+        latestExtensionVersion: "2.4.1",
         downloadUrl: "https://deposit-rust-three.vercel.app/downloads/Pharmacy_Local_Server.bat",
         extensionDownloadUrl: "https://data.ahesolu.com/downloads/Juleb_POS_Extension.zip",
         changelog: ""
@@ -1140,8 +1140,8 @@ async function handleCheckServerUpdate(payload = {}) {
     const updateAvailable = Boolean(
         runningVersion !== null && (compareSemver(runningVersion, manifest.latestVersion) < 0 || legacySyncConflict || missingAnalyticsBridge)
     );
-    const runningExtensionVersion = (chrome.runtime && chrome.runtime.getManifest && chrome.runtime.getManifest().version) || "2.4.0";
-    const latestExtensionVersion = manifest.latestExtensionVersion || "2.4.0";
+    const runningExtensionVersion = (chrome.runtime && chrome.runtime.getManifest && chrome.runtime.getManifest().version) || "2.4.1";
+    const latestExtensionVersion = manifest.latestExtensionVersion || "2.4.1";
     const extensionUpdateAvailable = compareSemver(runningExtensionVersion, latestExtensionVersion) < 0;
 
     return {

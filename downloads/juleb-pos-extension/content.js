@@ -4139,6 +4139,78 @@
                 }
             }
 
+            onProgress(74, "جاري فحص تاريخ آخر بيع للأصناف غير المباعة بالفرع...");
+            const lastSaleDateMap = new Map();
+            dailySalesMap.forEach(s => {
+                if (s.q > 0 && s.d) {
+                    const prev = lastSaleDateMap.get(s.p);
+                    if (!prev || s.d > prev) lastSaleDateMap.set(s.p, s.d);
+                }
+            });
+
+            const unsoldStockedIds = [];
+            quantMap.forEach((q, pid) => {
+                if (q && (q.onHand > 0 || q.available > 0) && !lastSaleDateMap.has(pid)) {
+                    unsoldStockedIds.push(pid);
+                }
+            });
+
+            if (unsoldStockedIds.length > 0) {
+                for (let i = 0; i < unsoldStockedIds.length; i += 400) {
+                    const chunk = unsoldStockedIds.slice(i, i + 400);
+                    const histDomain = [
+                        ["product_id", "in", chunk],
+                        ["order_id.state", "!=", "cancel"],
+                        ["order_id.date_order", ">=", receiptStartUtc]
+                    ];
+                    if (Array.isArray(branch.branchConfigIds) && branch.branchConfigIds.length > 0) {
+                        histDomain.push(["order_id.config_id", "in", branch.branchConfigIds]);
+                    } else if (branch.configId) {
+                        histDomain.push(["order_id.config_id", "=", branch.configId]);
+                    }
+
+                    let maxGroups = null;
+                    try {
+                        maxGroups = await odooCallKw("pos.order.line", "read_group", [
+                            histDomain,
+                            ["product_id", `${lineDateField}:max`],
+                            ["product_id"]
+                        ], { lazy: false, context: { lang: "en_US" } });
+                    } catch (_) {
+                        maxGroups = null;
+                    }
+
+                    if (Array.isArray(maxGroups)) {
+                        maxGroups.forEach(g => {
+                            const pid = Array.isArray(g.product_id) ? g.product_id[0] : null;
+                            const rawDt = g[lineDateField];
+                            const dayStr = rawDt ? parseOdooUtcDateToLocalStr(rawDt) : "";
+                            if (pid && dayStr) {
+                                const prev = lastSaleDateMap.get(pid);
+                                if (!prev || dayStr > prev) lastSaleDateMap.set(pid, dayStr);
+                            }
+                        });
+                    } else {
+                        const dayGroups = await odooCallKw("pos.order.line", "read_group", [
+                            histDomain,
+                            ["product_id"],
+                            ["product_id", `${lineDateField}:day`]
+                        ], { lazy: false, context: { lang: "en_US" } }).catch(() => null);
+                        if (Array.isArray(dayGroups)) {
+                            const dk = `${lineDateField}:day`;
+                            dayGroups.forEach(g => {
+                                const pid = Array.isArray(g.product_id) ? g.product_id[0] : null;
+                                const dayStr = parseOdooGroupDayToIso(g[dk], g.__range && g.__range[dk]);
+                                if (pid && dayStr) {
+                                    const prev = lastSaleDateMap.get(pid);
+                                    if (!prev || dayStr > prev) lastSaleDateMap.set(pid, dayStr);
+                                }
+                            });
+                        }
+                    }
+                }
+            }
+
             onProgress(80, "جاري سحب بيانات الأصناف والأسعار والتكلفة...");
             const allProductIdsSet = new Set();
             quantMap.forEach((q, pid) => { if (q && (q.onHand > 0 || q.available > 0)) allProductIdsSet.add(pid); });
@@ -4207,6 +4279,7 @@
                     createdDate,
                     firstReceiptDate: rec ? rec.firstDate : null,
                     lastReceiptDate: rec ? rec.lastDate : null,
+                    lastSaleDate: lastSaleDateMap.get(pid) || null,
                     receiptCount: rec ? rec.dates.size : 0,
                     totalReceivedQty: rec ? rec.totalQty : 0
                 };
