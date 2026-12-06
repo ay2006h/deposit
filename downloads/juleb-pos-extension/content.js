@@ -2669,6 +2669,36 @@
         return { barcode, gtin, extraBarcodes };
     }
 
+    const NON_REAL_PRODUCT_CODES = new Set([
+        "TIPS", "TIP", "DISC", "DISCOUNT", "ICN", "GIFT", "COUPON", "LOYALTY",
+        "ROUND", "ROUNDING", "DELIVERY", "SHIPPING", "DEPOSIT", "DOWNPAYMENT",
+        "EXPENSE", "FEE", "TAX", "ADJ", "UNKNOWN", "CREDIT_NOTE", "SERVICE"
+    ]);
+    const NON_REAL_PRODUCT_NAME_RE = /^(tips?|discount|loyalty\s*benefit|gift[\s-]*coupon|unknown\s*product|invoice\s*credit\s*note|credit\s*note|down\s*payment|cash\s*rounding|rounding|delivery(\s*charges?)?|shipping|service\s*charge|pos\s*discount|global\s*discount|خصم|خصومات|إكرامية|كوبون|قسيمة(\s*هدايا)?|نقاط\s*الولاء|إشعار\s*دائن|دفعة\s*مقدمة|تقريب\s*نقدي|منتج\s*غير\s*معروف|رسوم\s*توصيل)$/i;
+
+    function isRealInventoryProduct(p, options = {}) {
+        if (!p || typeof p !== "object") return false;
+        const pType = String(p.type || "").trim().toLowerCase();
+        const pDetailed = String(p.detailed_type || "").trim().toLowerCase();
+        if (pType === "service" || pDetailed === "service") return false;
+        if (p.is_storable === false) return false;
+
+        const code = p.default_code && typeof p.default_code === "string" ? p.default_code.trim() : "";
+        const upperCode = code.toUpperCase();
+        if (upperCode && NON_REAL_PRODUCT_CODES.has(upperCode)) return false;
+
+        const rawName = String(p.name || "").trim();
+        if (rawName && NON_REAL_PRODUCT_NAME_RE.test(rawName)) return false;
+
+        if (options.requireCode && !code) return false;
+
+        const bc = sanitizeBarcodeOrGtin(options.resolvedBarcode || p.barcode || "");
+        const gt = sanitizeBarcodeOrGtin(options.resolvedGtin || "");
+        if (!code && !bc && !gt) return false;
+
+        return true;
+    }
+
     async function openProductExportModal() {
         closeActiveModal();
         currentModalType = "export";
@@ -2704,12 +2734,13 @@
                     ${branch.locationId ? `<span class="pfs-pos-badge">الموقع الافتراضي: ${escapeHtml(branch.locationName || `#${branch.locationId}`)}</span>` : ""}
                 </div>
 
-                <div class="pfs-pos-baseline-box">
+                <div class="pfs-pos-baseline-box" style="flex-wrap:wrap;gap:10px;">
                     <span style="color:#94a3b8;font-weight:700;">نطاق المنتجات:</span>
                     <label><input type="radio" name="pfsExportScope" value="pos" checked> منتجات نقطة البيع</label>
                     <label><input type="radio" name="pfsExportScope" value="in_stock"> المتوفرة بالرصيد (&gt; 0)</label>
                     <label><input type="radio" name="pfsExportScope" value="all"> جميع المنتجات</label>
                     <label><input type="radio" name="pfsExportScope" value="dom"> المعروضة بالشاشة</label>
+                    <label style="margin-inline-start:auto;color:#6ee7b7;font-weight:700;"><input type="checkbox" id="pfsExportExcludeNonReal" checked> استبعاد أصناف النظام والخدمات وبدون رقم صنف</label>
                 </div>
 
                 <div class="pfs-pos-field-row" style="margin-bottom:10px;">
@@ -2769,6 +2800,7 @@
         const csvBtn = overlay.querySelector("#pfsDownloadCsvBtn");
         const whSelect = overlay.querySelector("#pfsExportWarehouseSelect");
         const qtyModeSelect = overlay.querySelector("#pfsExportQtyModeSelect");
+        const excludeNonRealChk = overlay.querySelector("#pfsExportExcludeNonReal");
 
         const renderPreview = (rows) => {
             if (!rows.length) {
@@ -2822,9 +2854,13 @@
             const selectedLocId = selectedOpt && selectedOpt.getAttribute("data-loc") ? Number(selectedOpt.getAttribute("data-loc")) : null;
             const selectedWhId = selectedWhVal && selectedWhVal !== "company" ? Number(selectedWhVal) : null;
             const qtyMode = qtyModeSelect ? qtyModeSelect.value : "onHand";
+            const excludeNonReal = excludeNonRealChk ? Boolean(excludeNonRealChk.checked) : true;
 
             if (scope === "dom") {
-                extractedRows = scrapeVisiblePosScreenProducts();
+                const rawDomRows = scrapeVisiblePosScreenProducts();
+                extractedRows = excludeNonReal
+                    ? rawDomRows.filter(r => isRealInventoryProduct(r, { requireCode: false, resolvedBarcode: r.barcode, resolvedGtin: r.gtin }))
+                    : rawDomRows;
                 progressBar.style.width = "100%";
                 statusTxt.textContent = `تم سحب ${extractedRows.length} صنف ظاهر على الشاشة.`;
                 renderPreview(extractedRows);
@@ -2860,14 +2896,18 @@
                 }
 
                 let costAllowed = true;
-                const baseFields = ["id", "name", "default_code", "barcode", "lst_price", "qty_available", "product_tmpl_id", ...meta.costFields, ...meta.gtinFields];
+                const baseFields = ["id", "name", "default_code", "barcode", "lst_price", "qty_available", "product_tmpl_id", "type", "detailed_type", "is_storable", ...meta.costFields, ...meta.gtinFields];
                 let fields = baseFields.filter((f, idx, arr) => meta.allKeys.has(f) && arr.indexOf(f) === idx);
 
                 let domain = [];
                 if (scope === "pos" && meta.allKeys.has("available_in_pos")) {
-                    domain = [["available_in_pos", "=", true]];
+                    domain.push(["available_in_pos", "=", true]);
                 } else if (scope === "in_stock" && !quantMap && meta.allKeys.has("qty_available")) {
-                    domain = [["qty_available", ">", 0]];
+                    domain.push(["qty_available", ">", 0]);
+                }
+                if (excludeNonReal) {
+                    if (meta.allKeys.has("detailed_type")) domain.push(["detailed_type", "!=", "service"]);
+                    else if (meta.allKeys.has("type")) domain.push(["type", "!=", "service"]);
                 }
 
                 const readBatchProducts = async (batchDomain, offsetVal, limitVal) => {
@@ -2898,6 +2938,7 @@
 
                 const batchSize = 400;
                 let scannedCount = 0;
+                let excludedNonRealCount = 0;
 
                 if (scope === "in_stock" && quantMap) {
                     const inStockIds = [];
@@ -2927,6 +2968,10 @@
                             if (exactQty <= 0) return;
 
                             const codes = resolveProductBarcodeAndGtin(p, extraBarcodeMap.get(p.id) || [], meta);
+                            if (excludeNonReal && !isRealInventoryProduct(p, { requireCode: true, resolvedBarcode: codes.barcode, resolvedGtin: codes.gtin })) {
+                                excludedNonRealCount++;
+                                return;
+                            }
                             let costVal = "";
                             if (costAllowed) {
                                 for (const cf of meta.costFields) {
@@ -2976,6 +3021,10 @@
 
                         batch.forEach(p => {
                             const codes = resolveProductBarcodeAndGtin(p, extraBarcodeMap.get(p.id) || [], meta);
+                            if (excludeNonReal && !isRealInventoryProduct(p, { requireCode: true, resolvedBarcode: codes.barcode, resolvedGtin: codes.gtin })) {
+                                excludedNonRealCount++;
+                                return;
+                            }
                             let costVal = "";
                             if (costAllowed) {
                                 for (const cf of meta.costFields) {
@@ -3027,9 +3076,10 @@
                 const stockLabel = quantMap ? `مخزون الفرع الدقيق (${quantResult.source})` : (useBranchLocation ? "رصيد الموقع السياقي" : "إجمالي مخزون الشركة");
 
                 progressBar.style.width = "100%";
+                const exclNote = excludedNonRealCount > 0 ? ` | مستبعد (غير فعلي): ${excludedNonRealCount}` : "";
                 statusTxt.textContent = cancelRequested
-                    ? `تم إيقاف السحب — تم جمع ${extractedRows.length} صنف.`
-                    : `✅ اكتمل السحب: ${extractedRows.length} صنف (${stockLabel}) | بباركود: ${withBarcodeCount} | بـ GTIN: ${withGtinCount}`;
+                    ? `تم إيقاف السحب — تم جمع ${extractedRows.length} صنف${exclNote}.`
+                    : `✅ اكتمل السحب: ${extractedRows.length} صنف (${stockLabel}) | بباركود: ${withBarcodeCount} | بـ GTIN: ${withGtinCount}${exclNote}`;
                 renderPreview(extractedRows);
             } catch (err) {
                 warnBox.textContent = `تعذّر سحب المنتجات: ${err.message}. تأكد أنك مسجّل دخول في جوليب.`;
@@ -3263,12 +3313,13 @@
         };
     }
 
-    async function safeReadGroup(model, domain, aggFields, plainFields, groupby) {
+    async function safeReadGroup(model, domain, aggFields, plainFields, groupby, extraKwargs = {}) {
+        const kwargs = { lazy: false, ...extraKwargs };
         try {
-            return await odooCallKw(model, "read_group", [domain, aggFields, groupby], { lazy: false });
+            return await odooCallKw(model, "read_group", [domain, aggFields, groupby], kwargs);
         } catch (_) {
             try {
-                return await odooCallKw(model, "read_group", [domain, plainFields, groupby], { lazy: false });
+                return await odooCallKw(model, "read_group", [domain, plainFields, groupby], kwargs);
             } catch (__) {
                 return null;
             }
@@ -4038,7 +4089,8 @@
                 }
             }
 
-            onProgress(52, "جاري سحب إجماليات المبيعات اليومية للفرع...");
+            onProgress(50, "جاري سحب إجماليات المبيعات اليومية وأداء الكاشير وطرق الدفع...");
+            const { ordMeta, payMeta } = await getPosOrderAndPaymentMeta();
             const ordSummaryDomain = [
                 ["state", "!=", "cancel"],
                 ["date_order", ">=", startUtc],
@@ -4049,20 +4101,221 @@
             } else if (branch.configId) {
                 ordSummaryDomain.push(["config_id", "=", branch.configId]);
             }
-            const ordDayGroups = await odooCallKw("pos.order", "read_group", [
+
+            const round2 = (v) => Math.round((Number(v) || 0) * 100) / 100;
+
+            const ordDayGroups = await safeReadGroup(
+                "pos.order",
                 ordSummaryDomain,
                 ["amount_total:sum"],
-                ["date_order:day"]
-            ], { lazy: false, context: { lang: "en_US" } }).catch(() => []);
+                ["amount_total"],
+                ["date_order:day"],
+                { context: { lang: "en_US" } }
+            ) || [];
+
+            let ordMinMaxStats = null;
+            try {
+                const mmRes = await odooCallKw("pos.order", "read_group", [
+                    ordSummaryDomain,
+                    ["min_amt:min(amount_total)", "max_amt:max(amount_total)"],
+                    []
+                ], { lazy: false, context: { lang: "en_US" } });
+                if (Array.isArray(mmRes) && mmRes[0]) ordMinMaxStats = mmRes[0];
+            } catch (_) {
+                ordMinMaxStats = null;
+            }
 
             const dailyBranchTotals = (Array.isArray(ordDayGroups) ? ordDayGroups : []).map(g => {
                 const dayStr = parseOdooGroupDayToIso(g["date_order:day"], g.__range && g.__range["date_order:day"]);
+                const orders = Number(g.__count || g.date_order_count || 0);
+                const revenue = round2(g.amount_total);
                 return {
                     date: dayStr,
-                    orders: Number(g.__count || g.date_order_count || 0),
-                    revenue: Math.round((Number(g.amount_total) || 0) * 100) / 100
+                    orders,
+                    revenue,
+                    avgOrderValue: orders > 0 ? round2(revenue / orders) : 0
                 };
             }).filter(d => d.date).sort((a, b) => a.date.localeCompare(b.date));
+
+            // Cashier / employee sales breakdown + per-cashier daily stats
+            let cashierField = (ordMeta && ordMeta.employee_id) ? "employee_id" : "user_id";
+            let cashierAggGroups = await safeReadGroup(
+                "pos.order",
+                ordSummaryDomain,
+                [cashierField, "amount_total:sum"],
+                [cashierField, "amount_total"],
+                [cashierField],
+                { context: { lang: "en_US" } }
+            ) || [];
+
+            if (cashierField === "employee_id") {
+                const hasNamedEmployee = Array.isArray(cashierAggGroups) && cashierAggGroups.some(g => Array.isArray(g.employee_id) && g.employee_id[1]);
+                if (!hasNamedEmployee && ordMeta && ordMeta.user_id) {
+                    cashierField = "user_id";
+                    cashierAggGroups = await safeReadGroup(
+                        "pos.order",
+                        ordSummaryDomain,
+                        [cashierField, "amount_total:sum"],
+                        [cashierField, "amount_total"],
+                        [cashierField],
+                        { context: { lang: "en_US" } }
+                    ) || [];
+                }
+            }
+
+            const cashierDayGroups = await safeReadGroup(
+                "pos.order",
+                ordSummaryDomain,
+                [cashierField, "amount_total:sum"],
+                [cashierField, "amount_total"],
+                [cashierField, "date_order:day"],
+                { context: { lang: "en_US" } }
+            ) || [];
+
+            const dailyCashierSales = (Array.isArray(cashierDayGroups) ? cashierDayGroups : []).map(g => {
+                const rawC = g[cashierField];
+                const cashier = Array.isArray(rawC) && rawC[1] ? String(rawC[1]).trim() : "غير محدد";
+                const dayStr = parseOdooGroupDayToIso(g["date_order:day"], g.__range && g.__range["date_order:day"]);
+                const orders = Number(g.__count !== undefined ? g.__count : (g[`${cashierField}_count`] || g.date_order_count || 0));
+                const revenue = round2(g.amount_total);
+                return {
+                    date: dayStr,
+                    cashier,
+                    orders,
+                    revenue,
+                    avgOrderValue: orders > 0 ? round2(revenue / orders) : 0
+                };
+            }).filter(r => r.date).sort((a, b) => a.date.localeCompare(b.date) || b.revenue - a.revenue);
+
+            const cashierDailyStatMap = new Map();
+            dailyCashierSales.forEach(d => {
+                let entry = cashierDailyStatMap.get(d.cashier);
+                if (!entry) {
+                    entry = { activeDays: 0, highestDay: null, lowestDay: null, totalOrders: 0, totalRev: 0 };
+                    cashierDailyStatMap.set(d.cashier, entry);
+                }
+                entry.totalOrders += d.orders;
+                entry.totalRev = round2(entry.totalRev + d.revenue);
+                if (d.revenue > 0 || d.orders > 0) {
+                    entry.activeDays += 1;
+                    if (!entry.highestDay || d.revenue > entry.highestDay.revenue) {
+                        entry.highestDay = { date: d.date, revenue: d.revenue };
+                    }
+                    if (d.revenue > 0 && (!entry.lowestDay || d.revenue < entry.lowestDay.revenue)) {
+                        entry.lowestDay = { date: d.date, revenue: d.revenue };
+                    }
+                }
+            });
+
+            const rawCashierTotals = new Map();
+            (Array.isArray(cashierAggGroups) ? cashierAggGroups : []).forEach(g => {
+                const rawC = g[cashierField];
+                const cashier = Array.isArray(rawC) && rawC[1] ? String(rawC[1]).trim() : "غير محدد";
+                const orders = Number(g.__count !== undefined ? g.__count : (g[`${cashierField}_count`] || 0));
+                const revenue = round2(g.amount_total);
+                const prev = rawCashierTotals.get(cashier) || { orders: 0, revenue: 0 };
+                prev.orders += orders;
+                prev.revenue = round2(prev.revenue + revenue);
+                rawCashierTotals.set(cashier, prev);
+            });
+            if (rawCashierTotals.size === 0 && cashierDailyStatMap.size > 0) {
+                cashierDailyStatMap.forEach((st, cashier) => {
+                    rawCashierTotals.set(cashier, { orders: st.totalOrders, revenue: st.totalRev });
+                });
+            }
+
+            const totalCashierRevSum = Array.from(rawCashierTotals.values()).reduce((s, c) => s + Math.max(0, c.revenue), 0);
+            const cashierSales = Array.from(rawCashierTotals.entries()).map(([cashier, val]) => {
+                const dayStats = cashierDailyStatMap.get(cashier);
+                const activeDays = dayStats ? dayStats.activeDays : 0;
+                const orders = val.orders;
+                const revenue = val.revenue;
+                return {
+                    cashier,
+                    orders,
+                    revenue,
+                    sharePercent: totalCashierRevSum > 0 ? round2((Math.max(0, revenue) / totalCashierRevSum) * 100) : 0,
+                    avgOrderValue: orders > 0 ? round2(revenue / orders) : 0,
+                    activeDays,
+                    dailyAvg: activeDays > 0 ? round2(revenue / activeDays) : 0,
+                    highestDayDate: dayStats && dayStats.highestDay ? dayStats.highestDay.date : null,
+                    highestDayRevenue: dayStats && dayStats.highestDay ? dayStats.highestDay.revenue : 0,
+                    lowestDayDate: dayStats && dayStats.lowestDay ? dayStats.lowestDay.date : null,
+                    lowestDayRevenue: dayStats && dayStats.lowestDay ? dayStats.lowestDay.revenue : 0
+                };
+            }).sort((a, b) => b.revenue - a.revenue);
+
+            // Payment methods breakdown (pos.payment)
+            const payDateField = (payMeta && payMeta.payment_date) ? "payment_date" : "create_date";
+            const buildSnapPayDomain = (useSessionConfig = false) => {
+                const d = [
+                    [payDateField, ">=", startUtc],
+                    [payDateField, "<=", endUtc]
+                ];
+                if (payMeta && payMeta.pos_order_id) {
+                    d.push(["pos_order_id.state", "!=", "cancel"]);
+                }
+                const cfgIds = (Array.isArray(branch.branchConfigIds) && branch.branchConfigIds.length > 0)
+                    ? branch.branchConfigIds
+                    : (branch.configId ? [branch.configId] : []);
+                if (cfgIds.length > 0) {
+                    if (!useSessionConfig && payMeta && payMeta.pos_order_id) {
+                        d.push(["pos_order_id.config_id", "in", cfgIds]);
+                    } else if (payMeta && payMeta.session_id) {
+                        d.push(["session_id.config_id", "in", cfgIds]);
+                    }
+                }
+                return d;
+            };
+
+            const [pmRows, payGroupsPrimary] = await Promise.all([
+                odooCallKw("pos.payment.method", "search_read", [[]], { fields: ["id", "name", "is_cash_count"] }).catch(() => []),
+                safeReadGroup("pos.payment", buildSnapPayDomain(false), ["payment_method_id", "amount:sum"], ["payment_method_id", "amount"], ["payment_method_id"])
+            ]);
+            const payGroups = payGroupsPrimary !== null
+                ? payGroupsPrimary
+                : (await safeReadGroup("pos.payment", buildSnapPayDomain(true), ["payment_method_id", "amount:sum"], ["payment_method_id", "amount"], ["payment_method_id"]) || []);
+
+            const methodCashMap = new Map();
+            (Array.isArray(pmRows) ? pmRows : []).forEach(m => {
+                methodCashMap.set(m.id, Boolean(m.is_cash_count) || /\b(cash|نقدي|كاش|نقدية)\b/i.test(m.name || ""));
+            });
+            const rawPayList = (Array.isArray(payGroups) ? payGroups : []).map(g => {
+                const mid = Array.isArray(g.payment_method_id) ? g.payment_method_id[0] : 0;
+                const mName = Array.isArray(g.payment_method_id) ? g.payment_method_id[1] : "أخرى";
+                const isCash = methodCashMap.has(mid) ? methodCashMap.get(mid) : /\b(cash|نقدي|كاش|نقدية)\b/i.test(mName);
+                const count = Number(g.__count !== undefined ? g.__count : (g.payment_method_id_count || 0));
+                const total = round2(g.amount);
+                return { method: mName, isCash, count, total };
+            }).sort((a, b) => b.total - a.total);
+            const totalPayRev = rawPayList.reduce((s, m) => s + Math.max(0, m.total), 0);
+            const paymentMethodTotals = rawPayList.map(m => ({
+                ...m,
+                sharePercent: totalPayRev > 0 ? round2((Math.max(0, m.total) / totalPayRev) * 100) : 0
+            }));
+
+            const totalOrdersSum = dailyBranchTotals.reduce((s, d) => s + d.orders, 0) || cashierSales.reduce((s, c) => s + c.orders, 0);
+            const totalRevenueSum = round2(dailyBranchTotals.reduce((s, d) => s + d.revenue, 0) || totalCashierRevSum || totalPayRev);
+            const positiveDays = dailyBranchTotals.filter(d => d.revenue > 0);
+            const highestDayObj = positiveDays.length > 0 ? positiveDays.reduce((best, d) => (d.revenue > best.revenue ? d : best), positiveDays[0]) : null;
+            const lowestDayObj = positiveDays.length > 0 ? positiveDays.reduce((low, d) => (d.revenue < low.revenue ? d : low), positiveDays[0]) : null;
+            const cashTotalSum = round2(paymentMethodTotals.filter(m => m.isCash).reduce((s, m) => s + m.total, 0));
+            const nonCashTotalSum = round2(Math.max(0, (totalPayRev > 0 ? totalPayRev : totalRevenueSum) - cashTotalSum));
+            const salesSummary = {
+                totalOrders: totalOrdersSum,
+                totalRevenue: totalRevenueSum,
+                cashTotal: cashTotalSum,
+                nonCashTotal: nonCashTotalSum,
+                cashSharePercent: totalPayRev > 0 ? round2((cashTotalSum / totalPayRev) * 100) : 0,
+                avgOrderValue: totalOrdersSum > 0 ? round2(totalRevenueSum / totalOrdersSum) : 0,
+                activeSalesDays: positiveDays.length,
+                dailyAvgRevenue: positiveDays.length > 0 ? round2(totalRevenueSum / positiveDays.length) : 0,
+                highestDay: highestDayObj ? { date: highestDayObj.date, revenue: highestDayObj.revenue, orders: highestDayObj.orders } : null,
+                lowestDay: lowestDayObj ? { date: lowestDayObj.date, revenue: lowestDayObj.revenue, orders: lowestDayObj.orders } : null,
+                minOrderValue: ordMinMaxStats && ordMinMaxStats.min_amt !== undefined ? round2(ordMinMaxStats.min_amt) : null,
+                maxOrderValue: ordMinMaxStats && ordMinMaxStats.max_amt !== undefined ? round2(ordMinMaxStats.max_amt) : null,
+                cashierCount: cashierSales.length
+            };
 
             onProgress(65, "جاري فحص تواريخ دخول الأصناف والتوريدات للفرع...");
             const receiptMap = new Map(); // pid -> { firstDate, lastDate, dates: Set, totalQty }
@@ -4220,7 +4473,7 @@
             const allProductIds = Array.from(allProductIdsSet);
             const productDetailMap = new Map();
             let costAllowed = true;
-            const wantedProdFields = ["id", "name", "default_code", "barcode", "categ_id", "lst_price", "create_date", ...prodMeta.costFields, ...prodMeta.gtinPrimaryFields];
+            const wantedProdFields = ["id", "name", "default_code", "barcode", "categ_id", "lst_price", "create_date", "type", "detailed_type", "is_storable", ...prodMeta.costFields, ...prodMeta.gtinPrimaryFields];
             let prodFields = wantedProdFields.filter((f, idx, arr) => (f === "id" || f === "name" || prodMeta.allKeys.has(f)) && arr.indexOf(f) === idx);
             const rpcCtx = {};
             if (branch.warehouseId) rpcCtx.warehouse = branch.warehouseId;
@@ -4244,10 +4497,24 @@
             }
 
             onProgress(92, "جاري تجهيز الحزمة وإرسالها للسيرفر المحلي...");
-            const products = allProductIds.map(pid => {
+            const validProductIdsSet = new Set();
+            const products = [];
+            allProductIds.forEach(pid => {
                 const p = productDetailMap.get(pid) || {};
                 const q = quantMap.get(pid) || { onHand: 0, available: 0 };
                 const rec = receiptMap.get(pid) || null;
+                let gtinVal = "";
+                for (const gf of prodMeta.gtinPrimaryFields) {
+                    const clean = sanitizeBarcodeOrGtin(p[gf]);
+                    if (clean) { gtinVal = clean; break; }
+                }
+                const barcode = sanitizeBarcodeOrGtin(p.barcode) || gtinVal || "";
+                const resolvedName = p.name || productNameHintMap.get(pid) || `صنف #${pid}`;
+                if (!isRealInventoryProduct({ ...p, name: resolvedName }, { requireCode: false, resolvedBarcode: barcode, resolvedGtin: gtinVal })) {
+                    return;
+                }
+                validProductIdsSet.add(pid);
+
                 let costVal = 0;
                 if (costAllowed) {
                     for (const cf of prodMeta.costFields) {
@@ -4257,18 +4524,12 @@
                         }
                     }
                 }
-                let gtinVal = "";
-                for (const gf of prodMeta.gtinPrimaryFields) {
-                    const clean = sanitizeBarcodeOrGtin(p[gf]);
-                    if (clean) { gtinVal = clean; break; }
-                }
-                const barcode = sanitizeBarcodeOrGtin(p.barcode) || gtinVal || "";
                 const catName = Array.isArray(p.categ_id) ? p.categ_id[1] : "عام";
                 const createdDate = p.create_date ? parseOdooUtcDateToLocalStr(p.create_date) : null;
 
-                return {
+                products.push({
                     id: pid,
-                    name: p.name || productNameHintMap.get(pid) || `صنف #${pid}`,
+                    name: resolvedName,
                     code: p.default_code && typeof p.default_code === "string" ? p.default_code : "",
                     barcode,
                     category: catName || "عام",
@@ -4282,10 +4543,12 @@
                     lastSaleDate: lastSaleDateMap.get(pid) || null,
                     receiptCount: rec ? rec.dates.size : 0,
                     totalReceivedQty: rec ? rec.totalQty : 0
-                };
+                });
             });
 
-            const dailyItemSales = Array.from(dailySalesMap.values());
+            const dailyItemSales = Array.from(dailySalesMap.values())
+                .filter(row => validProductIdsSet.has(row.p))
+                .sort((a, b) => a.d.localeCompare(b.d));
             const prodCostMap = new Map(products.map(p => [p.id, p.costPrice]));
             dailyItemSales.forEach(row => {
                 if (!row.c && row.q > 0) {
@@ -4298,7 +4561,7 @@
             const syncedAt = Date.now();
             const syncedAtIso = new Date(syncedAt).toISOString();
             const snapshot = {
-                version: 1,
+                version: 2,
                 syncedAt,
                 syncedAtIso,
                 branchName,
@@ -4318,7 +4581,11 @@
                 dailySalesCount: dailyItemSales.length,
                 products,
                 dailyItemSales,
-                dailyBranchTotals
+                dailyBranchTotals,
+                cashierSales,
+                dailyCashierSales,
+                paymentMethodTotals,
+                salesSummary
             };
 
             const saveRes = await sendBgMessage("SAVE_ANALYTICS_SNAPSHOT", snapshot);

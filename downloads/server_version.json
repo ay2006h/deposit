@@ -2,10 +2,10 @@
   "serverId": "pharmacy-unified-server",
   "latestVersion": "3.4.0",
   "minVersion": "3.4.0",
-  "latestExtensionVersion": "2.4.1",
+  "latestExtensionVersion": "2.4.2",
   "releasedAt": "2026-12-06",
   "downloadUrl": "https://deposit-rust-three.vercel.app/downloads/Pharmacy_Local_Server.bat",
   "mirrorDownloadUrl": "https://data.ahesolu.com/downloads/Pharmacy_Local_Server.bat",
   "extensionDownloadUrl": "https://deposit-rust-three.vercel.app/downloads/Juleb_POS_Extension.zip",
-  "changelog": "السيرفر الموحّد (8080 + 9123) لربط ومزامنة برامج الحسابات والملصقات وتحليلات DataSolu + مزامنة تلقائية لحركة الأصناف اليومية والمخزون والمبيعات مع إضافة جوليب v2.4.0"
+  "changelog": "السيرفر الموحّد (8080 + 9123) لربط ومزامنة برامج الحسابات والملصقات وتحليلات DataSolu + استبعاد أصناف النظام غير الفعلية وسحب مبيعات الكاشير وطرق الدفع وحدود البيع اليومية مع إضافة جوليب v2.4.2"
 }
