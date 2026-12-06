@@ -3,6 +3,7 @@ const DEFAULT_SETTINGS = {
     printServerUrl: "http://127.0.0.1:9123",
     depositAppUrl: "https://deposit-rust-three.vercel.app/",
     labelAppUrl: "https://label.ahesolu.com",
+    dataSoluAppUrl: "https://data.ahesolu.com",
     autoPromptOpen: true,
     autoPromptClose: true,
     posLockMode: "daily"
@@ -27,7 +28,8 @@ async function saveSettings(partial) {
         serverUrl: (partial.serverUrl || current.serverUrl || DEFAULT_SETTINGS.serverUrl).trim().replace(/\/+$/, ""),
         printServerUrl: (partial.printServerUrl || current.printServerUrl || DEFAULT_SETTINGS.printServerUrl).trim().replace(/\/+$/, ""),
         depositAppUrl: (partial.depositAppUrl || current.depositAppUrl || DEFAULT_SETTINGS.depositAppUrl).trim(),
-        labelAppUrl: (partial.labelAppUrl || current.labelAppUrl || DEFAULT_SETTINGS.labelAppUrl).trim()
+        labelAppUrl: (partial.labelAppUrl || current.labelAppUrl || DEFAULT_SETTINGS.labelAppUrl).trim(),
+        dataSoluAppUrl: (partial.dataSoluAppUrl || current.dataSoluAppUrl || DEFAULT_SETTINGS.dataSoluAppUrl).trim()
     };
     await chrome.storage.local.set({ pfsSettings: next });
 
@@ -1107,12 +1109,14 @@ async function handleCheckServerUpdate(payload = {}) {
     if (force || !cachedRemoteManifest.data || now - cachedRemoteManifest.fetchedAt > 10 * 60 * 1000) {
         const baseDeposit = settings.depositAppUrl.replace(/\/+$/, "");
         const baseLabel = (settings.labelAppUrl || "https://label.ahesolu.com").replace(/\/+$/, "");
-        const [depRes, lblRes] = await Promise.allSettled([
+        const baseDataSolu = (settings.dataSoluAppUrl || "https://data.ahesolu.com").replace(/\/+$/, "");
+        const [depRes, lblRes, dsRes] = await Promise.allSettled([
             fetchJsonWithTimeout(`${baseDeposit}/downloads/server_version.json?t=${now}`, {}, 3000),
-            fetchJsonWithTimeout(`${baseLabel}/downloads/server_version.json?t=${now}`, {}, 3000)
+            fetchJsonWithTimeout(`${baseLabel}/downloads/server_version.json?t=${now}`, {}, 3000),
+            fetchJsonWithTimeout(`${baseDataSolu}/downloads/server_version.json?t=${now}`, {}, 3000)
         ]);
         let bestManifest = cachedRemoteManifest.data;
-        for (const r of [depRes, lblRes]) {
+        for (const r of [depRes, lblRes, dsRes]) {
             if (r.status === "fulfilled" && r.value.ok && r.value.data && r.value.data.latestVersion) {
                 if (!bestManifest || compareSemver(r.value.data.latestVersion, bestManifest.latestVersion) > 0) {
                     bestManifest = r.value.data;
@@ -1125,26 +1129,169 @@ async function handleCheckServerUpdate(payload = {}) {
     }
 
     const manifest = cachedRemoteManifest.data || {
-        latestVersion: "3.3.1",
+        latestVersion: "3.4.0",
+        latestExtensionVersion: "2.4.0",
         downloadUrl: "https://deposit-rust-three.vercel.app/downloads/Pharmacy_Local_Server.bat",
+        extensionDownloadUrl: "https://data.ahesolu.com/downloads/Juleb_POS_Extension.zip",
         changelog: ""
     };
 
+    const missingAnalyticsBridge = Boolean(syncOnline && ping.data && !ping.data.analyticsBridge);
     const updateAvailable = Boolean(
-        runningVersion !== null && (compareSemver(runningVersion, manifest.latestVersion) < 0 || legacySyncConflict)
+        runningVersion !== null && (compareSemver(runningVersion, manifest.latestVersion) < 0 || legacySyncConflict || missingAnalyticsBridge)
     );
+    const runningExtensionVersion = (chrome.runtime && chrome.runtime.getManifest && chrome.runtime.getManifest().version) || "2.4.0";
+    const latestExtensionVersion = manifest.latestExtensionVersion || "2.4.0";
+    const extensionUpdateAvailable = compareSemver(runningExtensionVersion, latestExtensionVersion) < 0;
 
     return {
         ok: true,
         syncOnline,
         printOnline,
         legacySyncConflict,
+        missingAnalyticsBridge,
+        analyticsBridge: Boolean(ping.data && ping.data.analyticsBridge),
         runningVersion,
         latestVersion: manifest.latestVersion,
         downloadUrl: manifest.downloadUrl,
         changelog: manifest.changelog || "",
-        updateAvailable
+        updateAvailable,
+        runningExtensionVersion,
+        latestExtensionVersion,
+        extensionUpdateAvailable,
+        extensionDownloadUrl: manifest.extensionDownloadUrl || `${(settings.dataSoluAppUrl || "https://data.ahesolu.com").replace(/\/+$/, "")}/downloads/Juleb_POS_Extension.zip`
     };
+}
+
+async function findJulebTab() {
+    const tabs = await chrome.tabs.query({ url: ["https://*.juleb.com/*"] });
+    if (!Array.isArray(tabs) || tabs.length === 0) return null;
+    const score = (tab) => {
+        const u = String(tab.url || "");
+        let s = 0;
+        if (/\/pos\//i.test(u) || /#action=/i.test(u) || /\/web/i.test(u)) s += 10;
+        if (/\/web\/login/i.test(u)) s -= 20;
+        if (tab.active) s += 5;
+        return s;
+    };
+    return [...tabs].sort((a, b) => score(b) - score(a))[0] || null;
+}
+
+function sendTabMessage(tabId, message) {
+    return new Promise((resolve) => {
+        try {
+            chrome.tabs.sendMessage(tabId, message, (res) => {
+                if (chrome.runtime.lastError) {
+                    resolve({ ok: false, error: chrome.runtime.lastError.message });
+                    return;
+                }
+                resolve(res || { ok: false });
+            });
+        } catch (err) {
+            resolve({ ok: false, error: err && err.message ? err.message : String(err) });
+        }
+    });
+}
+
+async function handleSaveAnalyticsSnapshot(payload = {}) {
+    const settings = await getSettings();
+    const nowMs = Date.now();
+    const meta = {
+        updatedAt: nowMs,
+        branchName: payload.branchName || (payload.branch && payload.branch.name) || "",
+        periodDays: Number(payload.periodDays) || 90,
+        productsCount: Number(payload.productsCount) || (Array.isArray(payload.products) ? payload.products.length : 0),
+        dailySalesCount: Number(payload.dailySalesCount) || (Array.isArray(payload.dailyItemSales) ? payload.dailyItemSales.length : 0),
+        syncedAtIso: payload.syncedAtIso || new Date(nowMs).toISOString()
+    };
+    await chrome.storage.local.set({ pfsAnalyticsMeta: meta });
+
+    const bodyObj = {
+        ...payload,
+        ...meta
+    };
+    try {
+        const res = await fetchJsonWithTimeout(`${settings.serverUrl}/api/analytics/snapshot`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(bodyObj)
+        }, 25000);
+        if (res.ok && res.data && res.data.ok) {
+            return { ok: true, savedToServer: true, updatedAt: res.data.updatedAt || nowMs, meta };
+        }
+        return { ok: false, savedToServer: false, error: (res.data && res.data.error) || `HTTP ${res.status}`, meta };
+    } catch (err) {
+        return { ok: false, savedToServer: false, error: err && err.message ? err.message : String(err), meta };
+    }
+}
+
+async function handleGetAnalyticsSnapshot(payload = {}) {
+    const settings = await getSettings();
+    const metaOnly = Boolean(payload && payload.metaOnly);
+    const url = `${settings.serverUrl}/api/analytics/snapshot${metaOnly ? "?meta=1" : ""}`;
+    try {
+        const res = await fetchJsonWithTimeout(url, {}, metaOnly ? 2500 : 12000);
+        if (res.ok && res.data && res.data.ok) {
+            if (metaOnly) {
+                return { ok: true, serverOnline: true, exists: Boolean(res.data.exists), updatedAt: Number(res.data.updatedAt) || 0, meta: res.data };
+            }
+            return { ok: true, serverOnline: true, exists: Boolean(res.data.exists), updatedAt: Number(res.data.updatedAt) || 0, snapshot: res.data.exists ? res.data : null };
+        }
+    } catch (_) {}
+    const local = await chrome.storage.local.get(["pfsAnalyticsMeta"]);
+    return {
+        ok: true,
+        serverOnline: false,
+        exists: false,
+        updatedAt: (local.pfsAnalyticsMeta && local.pfsAnalyticsMeta.updatedAt) || 0,
+        meta: local.pfsAnalyticsMeta || null,
+        snapshot: null
+    };
+}
+
+async function handleRequestJulebAnalyticsSync(payload = {}) {
+    const tab = await findJulebTab();
+    if (!tab) {
+        const cached = await handleGetAnalyticsSnapshot({ metaOnly: false });
+        return {
+            ok: Boolean(cached && cached.snapshot),
+            julebTabOpen: false,
+            fromCache: true,
+            snapshot: cached ? cached.snapshot : null,
+            serverOnline: Boolean(cached && cached.serverOnline),
+            error: cached && cached.snapshot ? null : "افتح تبويب جوليب (juleb.com) وسجّل الدخول ثم أعد المحاولة لسحب أحدث بيانات الفرع."
+        };
+    }
+
+    const tabRes = await sendTabMessage(tab.id, { type: "RUN_ANALYTICS_SYNC", payload });
+    if (tabRes && tabRes.ok && tabRes.snapshot) {
+        return {
+            ok: true,
+            julebTabOpen: true,
+            savedToServer: Boolean(tabRes.savedToServer),
+            snapshot: tabRes.snapshot
+        };
+    }
+    const cached = await handleGetAnalyticsSnapshot({ metaOnly: false });
+    return {
+        ok: Boolean(cached && cached.snapshot),
+        julebTabOpen: true,
+        fromCache: Boolean(cached && cached.snapshot),
+        snapshot: cached ? cached.snapshot : null,
+        error: (tabRes && tabRes.error) || "تعذّر سحب البيانات من تبويب جوليب"
+    };
+}
+
+async function handleRequestJulebItemCard(payload = {}) {
+    const tab = await findJulebTab();
+    if (!tab) {
+        return {
+            ok: false,
+            julebTabOpen: false,
+            error: "افتح تبويب جوليب أولاً لجلب حركة الصنف التفصيلية المباشرة (الوارد والصادر والرصيد)."
+        };
+    }
+    return await sendTabMessage(tab.id, { type: "FETCH_ITEM_MOVEMENT_CARD", payload });
 }
 
 chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
@@ -1189,6 +1336,18 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
                 break;
             case "CHECK_SERVER_UPDATE":
                 sendResponse(await handleCheckServerUpdate(msg.payload || {}));
+                break;
+            case "SAVE_ANALYTICS_SNAPSHOT":
+                sendResponse(await handleSaveAnalyticsSnapshot(msg.payload || {}));
+                break;
+            case "GET_ANALYTICS_SNAPSHOT":
+                sendResponse(await handleGetAnalyticsSnapshot(msg.payload || {}));
+                break;
+            case "REQUEST_JULEB_ANALYTICS_SYNC":
+                sendResponse(await handleRequestJulebAnalyticsSync(msg.payload || {}));
+                break;
+            case "REQUEST_JULEB_ITEM_CARD":
+                sendResponse(await handleRequestJulebItemCard(msg.payload || {}));
                 break;
             default:
                 sendResponse({ ok: false, error: `Unknown message type: ${msg.type}` });

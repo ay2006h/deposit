@@ -14,12 +14,13 @@ $ErrorActionPreference = "Continue"
 try { [Console]::OutputEncoding = [System.Text.Encoding]::UTF8 } catch {}
 
 $serverId = "pharmacy-unified-server"
-$serverVersion = "3.3.1"
+$serverVersion = "3.4.0"
 $syncPort = if ($env:PFS_PORT_SYNC) { [int]$env:PFS_PORT_SYNC } else { 8080 }
 $printPort = if ($env:PFS_PORT_PRINT) { [int]$env:PFS_PORT_PRINT } else { 9123 }
 $versionManifestUrls = @(
     "https://deposit-rust-three.vercel.app/downloads/server_version.json",
-    "https://label.ahesolu.com/downloads/server_version.json"
+    "https://label.ahesolu.com/downloads/server_version.json",
+    "https://data.ahesolu.com/downloads/server_version.json"
 )
 $versionManifestUrl = $versionManifestUrls[0]
 
@@ -207,7 +208,7 @@ timeout /t 2 >nul
         if (-not $syncOk) {
             try {
                 $r1 = Invoke-RestMethod -Uri "http://127.0.0.1:$syncPort/api/ping" -TimeoutSec 1 -ErrorAction Stop
-                if ($r1 -and $r1.ok -and $r1.serverId -eq $serverId -and $r1.version -eq $serverVersion -and $r1.labelBridge) { $syncOk = $true }
+                if ($r1 -and $r1.ok -and $r1.serverId -eq $serverId -and $r1.version -eq $serverVersion -and $r1.labelBridge -and $r1.analyticsBridge) { $syncOk = $true }
             } catch {}
         }
         if (-not $printOk) {
@@ -271,6 +272,13 @@ $LabelRecipesTmpFile = Join-Path $DataDir "label_recipes.tmp.json"
 $LabelRecipesBackupFile = Join-Path $DataDir "label_recipes.backup.json"
 $LabelCatalogFile = Join-Path $DataDir "label_catalog.json"
 $LabelCatalogTmpFile = Join-Path $DataDir "label_catalog.tmp.json"
+$AnalyticsSnapshotFile = Join-Path $DataDir "analytics_snapshot.json"
+$AnalyticsSnapshotTmpFile = Join-Path $DataDir "analytics_snapshot.tmp.json"
+$AnalyticsSnapshotBackupFile = Join-Path $DataDir "analytics_snapshot.backup.json"
+$AnalyticsMetaFile = Join-Path $DataDir "analytics_snapshot.meta.json"
+$AnalyticsMetaTmpFile = Join-Path $DataDir "analytics_snapshot.meta.tmp.json"
+$AnalyticsStateFile = Join-Path $DataDir "analytics_state.json"
+$AnalyticsStateTmpFile = Join-Path $DataDir "analytics_state.tmp.json"
 
 function Get-InstalledPrinters {
     $list = New-Object System.Collections.Generic.List[string]
@@ -666,6 +674,10 @@ $openLabelItem = New-Object System.Windows.Forms.ToolStripMenuItem("Open Label P
 $openLabelItem.add_Click({ Start-Process "https://label.ahesolu.com" })
 [void]$contextMenu.Items.Add($openLabelItem)
 
+$openDataSoluItem = New-Object System.Windows.Forms.ToolStripMenuItem("Open DataSolu Analytics Site")
+$openDataSoluItem.add_Click({ Start-Process "https://data.ahesolu.com" })
+[void]$contextMenu.Items.Add($openDataSoluItem)
+
 $openJulebItem = New-Object System.Windows.Forms.ToolStripMenuItem("Open Juleb POS")
 $openJulebItem.add_Click({ Start-Process "https://farabi.juleb.com" })
 [void]$contextMenu.Items.Add($openJulebItem)
@@ -754,6 +766,7 @@ function Handle-PrintEndpoints($req, $res, [string]$path, [string]$method) {
             printPort = $printPort
             posBridge = $true
             labelBridge = $true
+            analyticsBridge = $true
             printer = $script:selectedPrinter
             dataDir = $DataDir
         }
@@ -931,6 +944,7 @@ function Handle-SyncHttp($ctx) {
                 printPort = $printPort
                 posBridge = $true
                 labelBridge = $true
+                analyticsBridge = $true
                 printer = $script:selectedPrinter
                 dataDir = $DataDir
             }
@@ -988,6 +1002,114 @@ function Handle-SyncHttp($ctx) {
         if ($path.StartsWith("/api/label/")) {
             $handled = Handle-PrintEndpoints $req $res $path $method
             if ($handled) { return }
+        }
+
+        if ($path -eq "/api/analytics/snapshot" -and $method -eq "GET") {
+            if ($req.QueryString["meta"] -eq "1") {
+                $metaRaw = Read-RawJsonFile $AnalyticsMetaFile
+                if ($null -ne $metaRaw -and $metaRaw.StartsWith("{")) {
+                    Send-RawJson $res ("{`"ok`":true,`"exists`":true," + $metaRaw.Substring(1)) 200
+                    return
+                }
+                if (Test-Path $AnalyticsSnapshotFile) {
+                    $updMs = [int64]([DateTimeOffset](Get-Item $AnalyticsSnapshotFile).LastWriteTimeUtc).ToUnixTimeMilliseconds()
+                    Send-RawJson $res "{`"ok`":true,`"exists`":true,`"updatedAt`":$updMs}" 200
+                    return
+                }
+                Send-RawJson $res "{`"ok`":true,`"exists`":false,`"updatedAt`":0}" 200
+                return
+            }
+
+            $snapRaw = $null
+            foreach ($cand in @($AnalyticsSnapshotFile, $AnalyticsSnapshotBackupFile)) {
+                if (Test-Path $cand) {
+                    try {
+                        $txt = [System.IO.File]::ReadAllText($cand, $utf8NoBom).Trim()
+                        if ($txt.StartsWith("{") -and $txt.EndsWith("}")) {
+                            $snapRaw = $txt
+                            break
+                        }
+                    } catch {}
+                }
+            }
+            if ($null -ne $snapRaw) {
+                Send-RawJson $res ("{`"ok`":true,`"exists`":true," + $snapRaw.Substring(1)) 200
+            } else {
+                Send-RawJson $res "{`"ok`":true,`"exists`":false,`"updatedAt`":0,`"snapshot`":null}" 200
+            }
+            return
+        }
+
+        if ($path -eq "/api/analytics/snapshot" -and $method -eq "POST") {
+            $trimmed = Read-BodyText $req
+            if ([string]::IsNullOrWhiteSpace($trimmed) -or -not ($trimmed.StartsWith("{") -and $trimmed.EndsWith("}"))) {
+                Send-RawJson $res "{`"ok`":false,`"error`":`"Invalid JSON object payload`"}" 400
+                return
+            }
+            $nowMs = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+            $headSlice = if ($trimmed.Length -gt 4096) { $trimmed.Substring(0, 4096) } else { $trimmed }
+            $branchMatch = [regex]::Match($headSlice, '"branchName"\s*:\s*"([^"]*)"')
+            if (-not $branchMatch.Success) { $branchMatch = [regex]::Match($headSlice, '"branch"\s*:\s*\{[^}]*"name"\s*:\s*"([^"]*)"') }
+            $branchNameVal = if ($branchMatch.Success) { $branchMatch.Groups[1].Value } else { "" }
+            $periodMatch = [regex]::Match($headSlice, '"periodDays"\s*:\s*(\d+)')
+            $periodDaysVal = if ($periodMatch.Success) { [int]$periodMatch.Groups[1].Value } else { 90 }
+            $prodMatch = [regex]::Match($headSlice, '"productsCount"\s*:\s*(\d+)')
+            $prodCountVal = if ($prodMatch.Success) { [int]$prodMatch.Groups[1].Value } else { 0 }
+            $dailyMatch = [regex]::Match($headSlice, '"dailySalesCount"\s*:\s*(\d+)')
+            $dailyCountVal = if ($dailyMatch.Success) { [int]$dailyMatch.Groups[1].Value } else { 0 }
+            $syncIsoMatch = [regex]::Match($headSlice, '"syncedAtIso"\s*:\s*"([^"]*)"')
+            $syncIsoVal = if ($syncIsoMatch.Success) { $syncIsoMatch.Groups[1].Value } else { [DateTimeOffset]::UtcNow.ToString("o") }
+
+            $metaJson = (@{
+                updatedAt = $nowMs
+                branchName = $branchNameVal
+                periodDays = $periodDaysVal
+                productsCount = $prodCountVal
+                dailySalesCount = $dailyCountVal
+                syncedAtIso = $syncIsoVal
+            } | ConvertTo-Json -Compress)
+            [System.IO.File]::WriteAllText($AnalyticsMetaTmpFile, $metaJson, $utf8NoBom)
+            Move-Item -Path $AnalyticsMetaTmpFile -Destination $AnalyticsMetaFile -Force
+
+            if ($trimmed -match '(?s)^\{\s*"updatedAt"\s*:') {
+                $outJson = $trimmed
+            } else {
+                $outJson = "{`"updatedAt`":$nowMs," + $trimmed.Substring(1)
+            }
+            if (Test-Path $AnalyticsSnapshotFile) { Copy-Item -Path $AnalyticsSnapshotFile -Destination $AnalyticsSnapshotBackupFile -Force -ErrorAction SilentlyContinue }
+            [System.IO.File]::WriteAllText($AnalyticsSnapshotTmpFile, $outJson, $utf8NoBom)
+            Move-Item -Path $AnalyticsSnapshotTmpFile -Destination $AnalyticsSnapshotFile -Force
+            Send-RawJson $res "{`"ok`":true,`"updatedAt`":$nowMs}" 200
+            return
+        }
+
+        if ($path -eq "/api/analytics/state" -and $method -eq "GET") {
+            $envData = Read-JsonEnvelope @($AnalyticsStateFile)
+            $existsBool = if ($envData.exists) { "true" } else { "false" }
+            if ($req.QueryString["meta"] -eq "1") {
+                Send-RawJson $res "{`"ok`":true,`"exists`":$existsBool,`"updatedAt`":$($envData.updatedAt)}" 200
+                return
+            }
+            if ($envData.exists -and $envData.rawJson.StartsWith("{")) {
+                Send-RawJson $res ("{`"ok`":true,`"exists`":true," + $envData.rawJson.Substring(1)) 200
+            } else {
+                Send-RawJson $res "{`"ok`":true,`"exists`":false,`"updatedAt`":0,`"state`":{}}" 200
+            }
+            return
+        }
+
+        if ($path -eq "/api/analytics/state" -and $method -eq "POST") {
+            $trimmed = Read-BodyText $req
+            if ([string]::IsNullOrWhiteSpace($trimmed)) {
+                Send-RawJson $res "{`"ok`":false,`"error`":`"Empty body`"}" 400
+                return
+            }
+            $nowMs = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+            $outJson = Normalize-EnvelopeJson $trimmed $nowMs
+            [System.IO.File]::WriteAllText($AnalyticsStateTmpFile, $outJson, $utf8NoBom)
+            Move-Item -Path $AnalyticsStateTmpFile -Destination $AnalyticsStateFile -Force
+            Send-RawJson $res "{`"ok`":true,`"updatedAt`":$nowMs}" 200
+            return
         }
 
         if ($path -eq "/api/state" -and $method -eq "GET") {

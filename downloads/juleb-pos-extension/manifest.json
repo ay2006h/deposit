@@ -2,8 +2,8 @@
   "manifest_version": 3,
   "name": "نظام الصيدلية المالي - ربط جوليب وطباعة الملصقات",
   "short_name": "ربط جوليب",
-  "version": "2.3.1",
-  "description": "ربط نقطة بيع جوليب بنظام الصيدلية المالي (deposit) وطابعة ملصقات الأدوية (AHL): عدّ الكاش، طرق الدفع، طباعة بالباركود/GTIN، واستخراج المنتجات لإكسل.",
+  "version": "2.4.0",
+  "description": "ربط نقطة بيع جوليب بنظام الصيدلية المالي (deposit) وطابعة ملصقات الأدوية (AHL) وتحليلات DataSolu: عدّ الكاش، طرق الدفع، طباعة بالباركود/GTIN، وسحب حركة الأصناف اليومية والمبيعات والمخزون.",
   "icons": {
     "16": "icons/icon16.png",
     "48": "icons/icon48.png",
@@ -17,6 +17,7 @@
     "https://*.juleb.com/*",
     "https://label.ahesolu.com/*",
     "https://deposit-rust-three.vercel.app/*",
+    "https://data.ahesolu.com/*",
     "http://127.0.0.1:8080/*",
     "http://localhost:8080/*",
     "http://127.0.0.1:9123/*",
@@ -44,6 +45,17 @@
       ],
       "js": [
         "label-sync.js"
+      ],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "https://data.ahesolu.com/*",
+        "http://localhost/*",
+        "http://127.0.0.1/*"
+      ],
+      "js": [
+        "datasolu-sync.js"
       ],
       "run_at": "document_idle"
     }

@@ -17,16 +17,18 @@ async function initPopup() {
     const printServerUrlInput = document.getElementById("printServerUrlInput");
     const depositUrlInput = document.getElementById("depositAppUrlInput");
     const labelUrlInput = document.getElementById("labelAppUrlInput");
+    const dataSoluUrlInput = document.getElementById("dataSoluAppUrlInput");
     const autoOpenChk = document.getElementById("autoPromptOpenChk");
     const autoCloseChk = document.getElementById("autoPromptCloseChk");
     const lockModeSelect = document.getElementById("posLockModeSelect");
     const saveMsg = document.getElementById("saveMsg");
 
-    const [settingsRes, ctxRes, labelRes, updateRes] = await Promise.all([
+    const [settingsRes, ctxRes, labelRes, updateRes, snapMetaRes] = await Promise.all([
         sendBg("GET_SETTINGS"),
         sendBg("GET_POS_CONTEXT"),
         sendBg("GET_LABEL_DATA"),
-        sendBg("CHECK_SERVER_UPDATE")
+        sendBg("CHECK_SERVER_UPDATE"),
+        sendBg("GET_ANALYTICS_SNAPSHOT", { metaOnly: true })
     ]);
 
     if (settingsRes.ok && settingsRes.settings) {
@@ -34,6 +36,7 @@ async function initPopup() {
         printServerUrlInput.value = settingsRes.settings.printServerUrl || "http://127.0.0.1:9123";
         depositUrlInput.value = settingsRes.settings.depositAppUrl;
         labelUrlInput.value = settingsRes.settings.labelAppUrl || "https://label.ahesolu.com";
+        if (dataSoluUrlInput) dataSoluUrlInput.value = settingsRes.settings.dataSoluAppUrl || "https://data.ahesolu.com";
         autoOpenChk.checked = settingsRes.settings.autoPromptOpen !== false;
         if (autoCloseChk) autoCloseChk.checked = settingsRes.settings.autoPromptClose !== false;
     }
@@ -85,6 +88,11 @@ async function initPopup() {
         infoHtml += `<div><strong>غلق اليوم:</strong> مسجّل (${cr.time || ""}) — كاش السيستم <strong>${Number(cr.systemCash || 0).toFixed(2)} ${currency}</strong> (${cr.status || ""})</div>`;
     }
     infoHtml += `<div><strong>السيرفر:</strong> ${verLabel} | <strong>الطابعة:</strong> ${printerName} | <strong>المثبتة:</strong> ${pinnedCount}</div>`;
+    if (snapMetaRes && snapMetaRes.exists && snapMetaRes.updatedAt) {
+        const dtStr = new Date(snapMetaRes.updatedAt).toLocaleString("ar-EG", { hour: "2-digit", minute: "2-digit", day: "numeric", month: "numeric" });
+        const bName = (snapMetaRes.meta && snapMetaRes.meta.branchName) || "الفرع";
+        infoHtml += `<div><strong>مزامنة DataSolu:</strong> ${bName} (آخر تحديث: ${dtStr})</div>`;
+    }
     sessionCard.innerHTML = infoHtml;
 
     const sendToActiveTab = async (type) => {
@@ -101,6 +109,8 @@ async function initPopup() {
     document.getElementById("btnLabelModal").addEventListener("click", () => sendToActiveTab("TRIGGER_LABEL_MODAL"));
     document.getElementById("btnExportModal").addEventListener("click", () => sendToActiveTab("TRIGGER_EXPORT_MODAL"));
     document.getElementById("btnPaymentsModal").addEventListener("click", () => sendToActiveTab("TRIGGER_PAYMENTS_MODAL"));
+    const moveBtn = document.getElementById("btnMovementModal");
+    if (moveBtn) moveBtn.addEventListener("click", () => sendToActiveTab("TRIGGER_MOVEMENT_MODAL"));
     document.getElementById("btnOpenPosModal").addEventListener("click", () => sendToActiveTab("TRIGGER_OPEN_MODAL"));
     document.getElementById("btnClosePosModal").addEventListener("click", () => sendToActiveTab("TRIGGER_CLOSE_MODAL"));
     document.getElementById("btnToggleToolbar").addEventListener("click", () => sendToActiveTab("TOGGLE_TOOLBAR_VISIBILITY"));
@@ -111,6 +121,12 @@ async function initPopup() {
     document.getElementById("btnOpenLabelSite").addEventListener("click", () => {
         chrome.tabs.create({ url: labelUrlInput.value.trim() || "https://label.ahesolu.com" });
     });
+    const dsBtn = document.getElementById("btnOpenDataSoluSite");
+    if (dsBtn) {
+        dsBtn.addEventListener("click", () => {
+            chrome.tabs.create({ url: (dataSoluUrlInput && dataSoluUrlInput.value.trim()) || "https://data.ahesolu.com" });
+        });
+    }
 
     document.getElementById("btnSaveSettings").addEventListener("click", async () => {
         const res = await sendBg("SAVE_SETTINGS", {
@@ -118,6 +134,7 @@ async function initPopup() {
             printServerUrl: printServerUrlInput.value,
             depositAppUrl: depositUrlInput.value,
             labelAppUrl: labelUrlInput.value,
+            dataSoluAppUrl: dataSoluUrlInput ? dataSoluUrlInput.value : "https://data.ahesolu.com",
             autoPromptOpen: autoOpenChk.checked,
             autoPromptClose: autoCloseChk ? autoCloseChk.checked : true,
             posLockMode: lockModeSelect ? lockModeSelect.value : "daily"

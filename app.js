@@ -84,8 +84,9 @@ window.testLocalSyncServer = async function() {
     return false;
 };
 
-const EXPECTED_SERVER_VERSION = "3.3.1";
+const EXPECTED_SERVER_VERSION = "3.4.0";
 const SIBLING_SERVER_VERSION_URL = "https://label.ahesolu.com/downloads/server_version.json";
+const DATASOLU_SERVER_VERSION_URL = "https://data.ahesolu.com/downloads/server_version.json";
 let _serverUpdateBannerShown = false;
 let _lastVersionCheckAt = 0;
 
@@ -143,9 +144,10 @@ async function checkLocalServerVersionUpdate(force = false) {
 
     let latestVersion = EXPECTED_SERVER_VERSION;
     let downloadUrl = "downloads/Pharmacy_Local_Server.bat";
-    const [localManifestRes, siblingManifestRes] = await Promise.allSettled([
+    const [localManifestRes, siblingManifestRes, dataSoluManifestRes] = await Promise.allSettled([
         fetchWithTimeout(`downloads/server_version.json?t=${now}`, {}, 2500),
-        fetchWithTimeout(`${SIBLING_SERVER_VERSION_URL}?t=${now}`, {}, 2500)
+        fetchWithTimeout(`${SIBLING_SERVER_VERSION_URL}?t=${now}`, {}, 2500),
+        fetchWithTimeout(`${DATASOLU_SERVER_VERSION_URL}?t=${now}`, {}, 2500)
     ]);
 
     const applyManifest = async (resPromise, isLocal) => {
@@ -165,6 +167,7 @@ async function checkLocalServerVersionUpdate(force = false) {
 
     await applyManifest(localManifestRes, true);
     await applyManifest(siblingManifestRes, false);
+    await applyManifest(dataSoluManifestRes, false);
 
     if (compareSemver(runningVersion, latestVersion) < 0 || !isUnified) {
         if (!window._serverUpdateDismissed) {

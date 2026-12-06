@@ -22,6 +22,13 @@ const LABEL_RECIPES_TMP_FILE = path.join(DATA_DIR, "label_recipes.tmp.json");
 const LABEL_RECIPES_BACKUP_FILE = path.join(DATA_DIR, "label_recipes.backup.json");
 const LABEL_CATALOG_FILE = path.join(DATA_DIR, "label_catalog.json");
 const LABEL_CATALOG_TMP_FILE = path.join(DATA_DIR, "label_catalog.tmp.json");
+const ANALYTICS_SNAPSHOT_FILE = path.join(DATA_DIR, "analytics_snapshot.json");
+const ANALYTICS_SNAPSHOT_TMP_FILE = path.join(DATA_DIR, "analytics_snapshot.tmp.json");
+const ANALYTICS_SNAPSHOT_BACKUP_FILE = path.join(DATA_DIR, "analytics_snapshot.backup.json");
+const ANALYTICS_META_FILE = path.join(DATA_DIR, "analytics_snapshot.meta.json");
+const ANALYTICS_META_TMP_FILE = path.join(DATA_DIR, "analytics_snapshot.meta.tmp.json");
+const ANALYTICS_STATE_FILE = path.join(DATA_DIR, "analytics_state.json");
+const ANALYTICS_STATE_TMP_FILE = path.join(DATA_DIR, "analytics_state.tmp.json");
 
 if (!fs.existsSync(DATA_DIR)) {
     fs.mkdirSync(DATA_DIR, { recursive: true });
@@ -179,12 +186,83 @@ function writeLabelCatalogEnvelope(payload) {
     return updatedAt;
 }
 
+function readAnalyticsSnapshotMeta() {
+    if (fs.existsSync(ANALYTICS_META_FILE)) {
+        try {
+            const parsed = JSON.parse(fs.readFileSync(ANALYTICS_META_FILE, "utf8"));
+            if (parsed && typeof parsed === "object") {
+                return { exists: true, ...parsed };
+            }
+        } catch (_) {}
+    }
+    if (fs.existsSync(ANALYTICS_SNAPSHOT_FILE)) {
+        try {
+            return { exists: true, updatedAt: Math.round(fs.statSync(ANALYTICS_SNAPSHOT_FILE).mtimeMs) };
+        } catch (_) {}
+    }
+    return { exists: false, updatedAt: 0 };
+}
+
+function readAnalyticsSnapshotEnvelope() {
+    for (const candidate of [ANALYTICS_SNAPSHOT_FILE, ANALYTICS_SNAPSHOT_BACKUP_FILE]) {
+        if (!fs.existsSync(candidate)) continue;
+        try {
+            const parsed = JSON.parse(fs.readFileSync(candidate, "utf8"));
+            if (parsed && typeof parsed === "object") {
+                return { exists: true, ...parsed, updatedAt: Number(parsed.updatedAt) || Math.round(fs.statSync(candidate).mtimeMs) };
+            }
+        } catch (_) {}
+    }
+    return { exists: false, updatedAt: 0, snapshot: null };
+}
+
+function writeAnalyticsSnapshotEnvelope(payload) {
+    const updatedAt = Date.now();
+    const out = { ...payload, updatedAt };
+    const meta = {
+        updatedAt,
+        branchName: payload.branchName || (payload.branch && payload.branch.name) || "",
+        periodDays: Number(payload.periodDays) || 90,
+        productsCount: Number(payload.productsCount) || (Array.isArray(payload.products) ? payload.products.length : 0),
+        dailySalesCount: Number(payload.dailySalesCount) || (Array.isArray(payload.dailyItemSales) ? payload.dailyItemSales.length : 0),
+        syncedAtIso: payload.syncedAtIso || new Date(updatedAt).toISOString()
+    };
+    fs.writeFileSync(ANALYTICS_META_TMP_FILE, JSON.stringify(meta), "utf8");
+    fs.renameSync(ANALYTICS_META_TMP_FILE, ANALYTICS_META_FILE);
+    if (fs.existsSync(ANALYTICS_SNAPSHOT_FILE)) {
+        try { fs.copyFileSync(ANALYTICS_SNAPSHOT_FILE, ANALYTICS_SNAPSHOT_BACKUP_FILE); } catch (_) {}
+    }
+    fs.writeFileSync(ANALYTICS_SNAPSHOT_TMP_FILE, JSON.stringify(out), "utf8");
+    fs.renameSync(ANALYTICS_SNAPSHOT_TMP_FILE, ANALYTICS_SNAPSHOT_FILE);
+    return updatedAt;
+}
+
+function readAnalyticsStateEnvelope() {
+    if (!fs.existsSync(ANALYTICS_STATE_FILE)) {
+        return { exists: false, updatedAt: 0, state: {} };
+    }
+    try {
+        const parsed = JSON.parse(fs.readFileSync(ANALYTICS_STATE_FILE, "utf8"));
+        return { exists: true, updatedAt: Number(parsed.updatedAt) || 0, state: parsed.state || parsed };
+    } catch (_) {
+        return { exists: false, updatedAt: 0, state: {} };
+    }
+}
+
+function writeAnalyticsStateEnvelope(payload) {
+    const updatedAt = Date.now();
+    const out = { updatedAt, state: payload && payload.state ? payload.state : (payload || {}) };
+    fs.writeFileSync(ANALYTICS_STATE_TMP_FILE, JSON.stringify(out, null, 2), "utf8");
+    fs.renameSync(ANALYTICS_STATE_TMP_FILE, ANALYTICS_STATE_FILE);
+    return updatedAt;
+}
+
 function readJsonBody(req, callback) {
     let body = "";
     let tooLarge = false;
     req.on("data", chunk => {
         body += chunk;
-        if (body.length > 20 * 1024 * 1024) {
+        if (body.length > 50 * 1024 * 1024) {
             tooLarge = true;
             req.destroy();
         }
@@ -214,7 +292,7 @@ const server = http.createServer((req, res) => {
     const pathname = decodeURIComponent(parsedUrl.pathname);
 
     if (pathname === "/api/ping" && req.method === "GET") {
-        sendJson(req, res, 200, { ok: true, serverId: "pharmacy-unified-server", version: "3.3.1", unified: true, port: PORT, syncPort: PORT, posBridge: true, labelBridge: true });
+        sendJson(req, res, 200, { ok: true, serverId: "pharmacy-unified-server", version: "3.4.0", unified: true, port: PORT, syncPort: PORT, posBridge: true, labelBridge: true, analyticsBridge: true });
         return;
     }
 
@@ -289,6 +367,51 @@ const server = http.createServer((req, res) => {
                 return;
             }
             const updatedAt = writeLabelCatalogEnvelope(payload);
+            sendJson(req, res, 200, { ok: true, updatedAt });
+        });
+        return;
+    }
+
+    if (pathname === "/api/analytics/snapshot" && req.method === "GET") {
+        if (parsedUrl.searchParams.get("meta") === "1") {
+            const meta = readAnalyticsSnapshotMeta();
+            sendJson(req, res, 200, { ok: true, ...meta });
+            return;
+        }
+        const snap = readAnalyticsSnapshotEnvelope();
+        sendJson(req, res, 200, { ok: true, ...snap });
+        return;
+    }
+
+    if (pathname === "/api/analytics/snapshot" && req.method === "POST") {
+        readJsonBody(req, (err, payload, status) => {
+            if (err || !payload || typeof payload !== "object") {
+                sendJson(req, res, status === 413 ? 413 : 400, { ok: false, error: err ? err.message : "Invalid JSON body" });
+                return;
+            }
+            const updatedAt = writeAnalyticsSnapshotEnvelope(payload);
+            sendJson(req, res, 200, { ok: true, updatedAt });
+        });
+        return;
+    }
+
+    if (pathname === "/api/analytics/state" && req.method === "GET") {
+        const st = readAnalyticsStateEnvelope();
+        if (parsedUrl.searchParams.get("meta") === "1") {
+            sendJson(req, res, 200, { ok: true, exists: st.exists, updatedAt: st.updatedAt });
+            return;
+        }
+        sendJson(req, res, 200, { ok: true, ...st });
+        return;
+    }
+
+    if (pathname === "/api/analytics/state" && req.method === "POST") {
+        readJsonBody(req, (err, payload, status) => {
+            if (err || !payload || typeof payload !== "object") {
+                sendJson(req, res, status === 413 ? 413 : 400, { ok: false, error: err ? err.message : "Invalid JSON body" });
+                return;
+            }
+            const updatedAt = writeAnalyticsStateEnvelope(payload);
             sendJson(req, res, 200, { ok: true, updatedAt });
         });
         return;

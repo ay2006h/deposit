@@ -943,6 +943,7 @@
             <span class="pfs-pill-dot ${dotClass}" title="حالة السيرفر الموحّد (${cachedToolbarContext.serverOnline ? "متصل" : "غير متصل"}) | الطابعة: ${printDot}"></span>
             <button type="button" class="pfs-pos-btn-mini accent" id="pfsBtnLabels" title="طباعة ملصقات الأدوية بالباركود / GTIN">🏷️ ملصقات</button>
             <button type="button" class="pfs-pos-btn-mini accent" id="pfsBtnPayments" title="تقرير المبيعات (اليوم / الشهر الحالي / الأشهر السابقة)">💳 المبيعات</button>
+            <button type="button" class="pfs-pos-btn-mini accent" id="pfsBtnMovement" title="حركة الأصناف باليوم، كارت صنف، ومزامنة DataSolu">📈 حركة الأصناف</button>
             <button type="button" class="pfs-pos-btn-mini ${hasOpenDone ? "active" : ""}" id="pfsBtnOpenCash" title="${hasOpenDone ? "تم تسجيل عدّ الفتح للوردية الحالية" : "عدّ الكاش الافتتاحي"}">${hasOpenDone ? "💰 الفتح ✓" : "💰 الفتح"}</button>
             <button type="button" class="pfs-pos-btn-mini ${hasCloseDone ? "active" : ""}" id="pfsBtnCloseCash" title="${hasCloseDone ? "تم تسجيل غلق اليوم" : "عدّ النقود وغلق الجلسات"}">${hasCloseDone ? "🔒 الغلق ✓" : "🔒 الغلق"}</button>
             <button type="button" class="pfs-pos-btn-mini" id="pfsBtnExportExcel" title="سحب المنتجات وتصديرها إلى Excel">📊 Excel</button>
@@ -990,6 +991,7 @@
 
         toolbar.querySelector("#pfsBtnLabels").addEventListener("click", () => openLabelPrinterModal());
         toolbar.querySelector("#pfsBtnPayments").addEventListener("click", () => openDailyPaymentsModal());
+        toolbar.querySelector("#pfsBtnMovement").addEventListener("click", () => openItemMovementAndSyncModal());
         toolbar.querySelector("#pfsBtnOpenCash").addEventListener("click", () => openOpeningModal(true));
         toolbar.querySelector("#pfsBtnCloseCash").addEventListener("click", () => openClosingModal(null));
         toolbar.querySelector("#pfsBtnExportExcel").addEventListener("click", () => openProductExportModal());
@@ -3837,6 +3839,1050 @@
     }
 
     // -------------------------------------------------------------
+    // DAILY ITEM MOVEMENT, SINGLE-ITEM CARD & DATASOLU AUTO-SYNC
+    // -------------------------------------------------------------
+    const ODOO_MONTH_MAP = {
+        jan: "01", january: "01", feb: "02", february: "02", mar: "03", march: "03",
+        apr: "04", april: "04", may: "05", jun: "06", june: "06", jul: "07", july: "07",
+        aug: "08", august: "08", sep: "09", sept: "09", september: "09",
+        oct: "10", october: "10", nov: "11", november: "11", dec: "12", december: "12"
+    };
+
+    function parseOdooGroupDayToIso(label, rangeObj) {
+        if (rangeObj && rangeObj.from) {
+            const m = String(rangeObj.from).match(/(\d{4}-\d{2}-\d{2})/);
+            if (m) return m[1];
+        }
+        const s = String(label || "").trim();
+        if (!s) return "";
+        const isoMatch = s.match(/^(\d{4})-(\d{2})-(\d{2})/);
+        if (isoMatch) return `${isoMatch[1]}-${isoMatch[2]}-${isoMatch[3]}`;
+        const dmyMon = s.match(/^(\d{1,2})\s+([A-Za-z]+)\s+(\d{4})$/);
+        if (dmyMon) {
+            const mm = ODOO_MONTH_MAP[dmyMon[2].toLowerCase()];
+            if (mm) return `${dmyMon[3]}-${mm}-${String(dmyMon[1]).padStart(2, "0")}`;
+        }
+        const monDmy = s.match(/^([A-Za-z]+)\s+(\d{1,2}),?\s+(\d{4})$/);
+        if (monDmy) {
+            const mm = ODOO_MONTH_MAP[monDmy[1].toLowerCase()];
+            if (mm) return `${monDmy[3]}-${mm}-${String(monDmy[2]).padStart(2, "0")}`;
+        }
+        const parsed = new Date(s);
+        if (!isNaN(parsed.getTime())) return getLocalDateStr(parsed);
+        return "";
+    }
+
+    let analyticsSyncInFlight = null;
+
+    async function fetchBranchAnalyticsSnapshot(options = {}) {
+        if (analyticsSyncInFlight) return await analyticsSyncInFlight;
+        analyticsSyncInFlight = (async () => {
+            const periodDays = Math.max(7, Math.min(730, Number(options.periodDays) || 90));
+            const lookbackReceiptDays = Math.max(365, Number(options.lookbackReceiptDays) || 730);
+            const onProgress = typeof options.onProgress === "function" ? options.onProgress : () => {};
+
+            onProgress(5, "جاري تحديد بيانات الفرع والمخزن...");
+            const [branch, ctx, prodMeta] = await Promise.all([
+                resolvePosBranchContext(true),
+                sendBgMessage("GET_POS_CONTEXT", { date: getLocalDateStr(), time: getLocalTimeStr() }),
+                discoverProductFields()
+            ]);
+
+            const todayStr = getLocalDateStr();
+            const startDateStr = addDaysToIsoDate(todayStr, -(periodDays - 1));
+            const startUtc = toOdooUtcString(new Date(`${startDateStr}T00:00:00`));
+            const endUtc = toOdooUtcString(new Date(`${todayStr}T23:59:59`));
+            const receiptStartStr = addDaysToIsoDate(todayStr, -lookbackReceiptDays);
+            const receiptStartUtc = toOdooUtcString(new Date(`${receiptStartStr}T00:00:00`));
+
+            onProgress(15, "جاري سحب أرصدة المخزون الفعلي للفرع...");
+            const quantRes = branch.locationId
+                ? await fetchBranchStockQuantMap(branch.locationId)
+                : { map: null, source: "none" };
+            const quantMap = quantRes && quantRes.map ? quantRes.map : new Map();
+
+            let lineFieldsMeta = {};
+            try {
+                lineFieldsMeta = await odooCallKw("pos.order.line", "fields_get", [], { attributes: ["type"] });
+            } catch (_) {}
+            const hasTotalCost = Boolean(lineFieldsMeta && lineFieldsMeta.total_cost);
+            const hasMargin = Boolean(lineFieldsMeta && lineFieldsMeta.margin);
+            const hasSubtotalIncl = Boolean(lineFieldsMeta && lineFieldsMeta.price_subtotal_incl);
+            const revField = hasSubtotalIncl ? "price_subtotal_incl" : "price_subtotal";
+            const lineDateField = (lineFieldsMeta && lineFieldsMeta.create_date) ? "create_date" : "write_date";
+
+            const lineDomain = [
+                ["order_id.state", "!=", "cancel"],
+                ["order_id.date_order", ">=", startUtc],
+                ["order_id.date_order", "<=", endUtc]
+            ];
+            if (Array.isArray(branch.branchConfigIds) && branch.branchConfigIds.length > 0) {
+                lineDomain.push(["order_id.config_id", "in", branch.branchConfigIds]);
+            } else if (branch.configId) {
+                lineDomain.push(["order_id.config_id", "=", branch.configId]);
+            }
+
+            onProgress(30, `جاري سحب حركة مبيعات الأصناف اليومية (${periodDays} يوم)...`);
+            const aggFields = ["product_id", "qty:sum", `${revField}:sum`];
+            const plainFields = ["product_id", "qty", revField];
+            if (hasTotalCost) {
+                aggFields.push("total_cost:sum");
+                plainFields.push("total_cost");
+            }
+            if (hasMargin) {
+                aggFields.push("margin:sum");
+                plainFields.push("margin");
+            }
+
+            let lineGroups = null;
+            try {
+                lineGroups = await odooCallKw("pos.order.line", "read_group", [
+                    lineDomain,
+                    aggFields,
+                    ["product_id", `${lineDateField}:day`]
+                ], { lazy: false, context: { lang: "en_US" } });
+            } catch (_) {
+                try {
+                    lineGroups = await odooCallKw("pos.order.line", "read_group", [
+                        lineDomain,
+                        plainFields,
+                        ["product_id", `${lineDateField}:day`]
+                    ], { lazy: false, context: { lang: "en_US" } });
+                } catch (__) {
+                    lineGroups = null;
+                }
+            }
+
+            const dailySalesMap = new Map(); // key = `${pid}|${date}`
+            const productNameHintMap = new Map();
+            const addDailySale = (pid, dayStr, qty, rev, cost, cnt) => {
+                if (!pid || !dayStr) return;
+                const q = roundQty(qty);
+                const r = Math.round((Number(rev) || 0) * 100) / 100;
+                const c = Math.round((Number(cost) || 0) * 100) / 100;
+                if (q === 0 && r === 0) return;
+                const key = `${pid}|${dayStr}`;
+                const prev = dailySalesMap.get(key) || { p: pid, d: dayStr, q: 0, r: 0, c: 0, n: 0 };
+                prev.q = roundQty(prev.q + q);
+                prev.r = Math.round((prev.r + r) * 100) / 100;
+                prev.c = Math.round((prev.c + c) * 100) / 100;
+                prev.n += Math.max(1, Number(cnt) || 1);
+                dailySalesMap.set(key, prev);
+            };
+
+            if (Array.isArray(lineGroups)) {
+                lineGroups.forEach(g => {
+                    const pid = Array.isArray(g.product_id) ? g.product_id[0] : null;
+                    const pName = Array.isArray(g.product_id) ? g.product_id[1] : "";
+                    if (pid && pName) productNameHintMap.set(pid, pName);
+                    const dayKey = `${lineDateField}:day`;
+                    const dayStr = parseOdooGroupDayToIso(g[dayKey], g.__range && g.__range[dayKey]);
+                    const qty = Number(g.qty) || 0;
+                    const rev = Number(g[revField]) || 0;
+                    let cost = 0;
+                    if (hasTotalCost && g.total_cost !== undefined) {
+                        cost = Number(g.total_cost) || 0;
+                    } else if (hasMargin && g.margin !== undefined && rev > 0) {
+                        cost = Math.max(0, rev - (Number(g.margin) || 0));
+                    }
+                    const cnt = g.__count !== undefined ? Number(g.__count) : (g.product_id_count || 1);
+                    addDailySale(pid, dayStr, qty, rev, cost, cnt);
+                });
+            } else {
+                // Fallback: read pos.order then pos.order.line in chunks
+                const ordDomain = [
+                    ["state", "!=", "cancel"],
+                    ["date_order", ">=", startUtc],
+                    ["date_order", "<=", endUtc]
+                ];
+                if (Array.isArray(branch.branchConfigIds) && branch.branchConfigIds.length > 0) {
+                    ordDomain.push(["config_id", "in", branch.branchConfigIds]);
+                } else if (branch.configId) {
+                    ordDomain.push(["config_id", "=", branch.configId]);
+                }
+                const orders = [];
+                let ordOffset = 0;
+                while (orders.length < 15000) {
+                    const batch = await odooCallKw("pos.order", "search_read", [ordDomain], {
+                        fields: ["id", "date_order"],
+                        offset: ordOffset,
+                        limit: 2000,
+                        order: "id asc"
+                    }).catch(() => []);
+                    if (!Array.isArray(batch) || batch.length === 0) break;
+                    orders.push(...batch);
+                    ordOffset += batch.length;
+                    if (batch.length < 2000) break;
+                }
+                const ordDateMap = new Map();
+                orders.forEach(o => ordDateMap.set(o.id, parseOdooUtcDateToLocalStr(o.date_order)));
+                const orderIds = Array.from(ordDateMap.keys());
+                const lineFetchFields = ["order_id", "product_id", "qty", revField];
+                if (hasTotalCost) lineFetchFields.push("total_cost");
+                if (hasMargin) lineFetchFields.push("margin");
+                for (let i = 0; i < orderIds.length; i += 400) {
+                    const chunk = orderIds.slice(i, i + 400);
+                    const lines = await odooCallKw("pos.order.line", "search_read", [
+                        [["order_id", "in", chunk]]
+                    ], { fields: lineFetchFields, limit: 10000 }).catch(() => []);
+                    if (!Array.isArray(lines)) continue;
+                    lines.forEach(l => {
+                        const oid = Array.isArray(l.order_id) ? l.order_id[0] : l.order_id;
+                        const pid = Array.isArray(l.product_id) ? l.product_id[0] : null;
+                        if (pid && Array.isArray(l.product_id) && l.product_id[1]) productNameHintMap.set(pid, l.product_id[1]);
+                        const dayStr = ordDateMap.get(oid) || "";
+                        const rev = Number(l[revField]) || 0;
+                        const cost = hasTotalCost ? (Number(l.total_cost) || 0) : (hasMargin ? Math.max(0, rev - (Number(l.margin) || 0)) : 0);
+                        addDailySale(pid, dayStr, l.qty, rev, cost, 1);
+                    });
+                }
+            }
+
+            onProgress(52, "جاري سحب إجماليات المبيعات اليومية للفرع...");
+            const ordSummaryDomain = [
+                ["state", "!=", "cancel"],
+                ["date_order", ">=", startUtc],
+                ["date_order", "<=", endUtc]
+            ];
+            if (Array.isArray(branch.branchConfigIds) && branch.branchConfigIds.length > 0) {
+                ordSummaryDomain.push(["config_id", "in", branch.branchConfigIds]);
+            } else if (branch.configId) {
+                ordSummaryDomain.push(["config_id", "=", branch.configId]);
+            }
+            const ordDayGroups = await odooCallKw("pos.order", "read_group", [
+                ordSummaryDomain,
+                ["amount_total:sum"],
+                ["date_order:day"]
+            ], { lazy: false, context: { lang: "en_US" } }).catch(() => []);
+
+            const dailyBranchTotals = (Array.isArray(ordDayGroups) ? ordDayGroups : []).map(g => {
+                const dayStr = parseOdooGroupDayToIso(g["date_order:day"], g.__range && g.__range["date_order:day"]);
+                return {
+                    date: dayStr,
+                    orders: Number(g.__count || g.date_order_count || 0),
+                    revenue: Math.round((Number(g.amount_total) || 0) * 100) / 100
+                };
+            }).filter(d => d.date).sort((a, b) => a.date.localeCompare(b.date));
+
+            onProgress(65, "جاري فحص تواريخ دخول الأصناف والتوريدات للفرع...");
+            const receiptMap = new Map(); // pid -> { firstDate, lastDate, dates: Set, totalQty }
+            if (branch.locationId) {
+                let moveMeta = {};
+                try {
+                    moveMeta = await odooCallKw("stock.move", "fields_get", [], { attributes: ["type"] });
+                } catch (_) {}
+                const moveQtyField = (moveMeta && moveMeta.quantity) ? "quantity" : ((moveMeta && moveMeta.quantity_done) ? "quantity_done" : "product_uom_qty");
+                const buildMoveDomain = (withUsageFilter) => {
+                    const d = [
+                        ["state", "=", "done"],
+                        ["location_dest_id", "child_of", branch.locationId],
+                        ["location_id", "not child_of", branch.locationId],
+                        ["date", ">=", receiptStartUtc]
+                    ];
+                    if (withUsageFilter) {
+                        d.push(["location_id.usage", "in", ["supplier", "internal", "transit"]]);
+                    }
+                    return d;
+                };
+
+                let moveGroups = null;
+                try {
+                    moveGroups = await odooCallKw("stock.move", "read_group", [
+                        buildMoveDomain(true),
+                        ["product_id", `${moveQtyField}:sum`],
+                        ["product_id", "date:day"]
+                    ], { lazy: false, context: { lang: "en_US" } });
+                } catch (_) {
+                    try {
+                        moveGroups = await odooCallKw("stock.move", "read_group", [
+                            buildMoveDomain(false),
+                            ["product_id", `${moveQtyField}:sum`],
+                            ["product_id", "date:day"]
+                        ], { lazy: false, context: { lang: "en_US" } });
+                    } catch (__) {
+                        moveGroups = null;
+                    }
+                }
+
+                const recordReceipt = (pid, dayStr, qty) => {
+                    if (!pid || !dayStr) return;
+                    let entry = receiptMap.get(pid);
+                    if (!entry) {
+                        entry = { firstDate: dayStr, lastDate: dayStr, dates: new Set(), totalQty: 0 };
+                        receiptMap.set(pid, entry);
+                    }
+                    if (dayStr < entry.firstDate) entry.firstDate = dayStr;
+                    if (dayStr > entry.lastDate) entry.lastDate = dayStr;
+                    entry.dates.add(dayStr);
+                    entry.totalQty = roundQty(entry.totalQty + (Number(qty) || 0));
+                };
+
+                if (Array.isArray(moveGroups)) {
+                    moveGroups.forEach(g => {
+                        const pid = Array.isArray(g.product_id) ? g.product_id[0] : null;
+                        const dayStr = parseOdooGroupDayToIso(g["date:day"], g.__range && g.__range["date:day"]);
+                        recordReceipt(pid, dayStr, g[moveQtyField]);
+                    });
+                } else {
+                    const moves = await odooCallKw("stock.move", "search_read", [buildMoveDomain(false)], {
+                        fields: ["product_id", "date", moveQtyField],
+                        order: "date desc",
+                        limit: 12000
+                    }).catch(() => []);
+                    if (Array.isArray(moves)) {
+                        moves.forEach(m => {
+                            const pid = Array.isArray(m.product_id) ? m.product_id[0] : null;
+                            const dayStr = parseOdooUtcDateToLocalStr(m.date);
+                            recordReceipt(pid, dayStr, m[moveQtyField]);
+                        });
+                    }
+                }
+            }
+
+            onProgress(80, "جاري سحب بيانات الأصناف والأسعار والتكلفة...");
+            const allProductIdsSet = new Set();
+            quantMap.forEach((q, pid) => { if (q && (q.onHand > 0 || q.available > 0)) allProductIdsSet.add(pid); });
+            dailySalesMap.forEach(s => allProductIdsSet.add(s.p));
+            receiptMap.forEach((_, pid) => allProductIdsSet.add(pid));
+
+            const allProductIds = Array.from(allProductIdsSet);
+            const productDetailMap = new Map();
+            let costAllowed = true;
+            const wantedProdFields = ["id", "name", "default_code", "barcode", "categ_id", "lst_price", "create_date", ...prodMeta.costFields, ...prodMeta.gtinPrimaryFields];
+            let prodFields = wantedProdFields.filter((f, idx, arr) => (f === "id" || f === "name" || prodMeta.allKeys.has(f)) && arr.indexOf(f) === idx);
+            const rpcCtx = {};
+            if (branch.warehouseId) rpcCtx.warehouse = branch.warehouseId;
+            if (branch.locationId) rpcCtx.location = branch.locationId;
+
+            for (let i = 0; i < allProductIds.length; i += 400) {
+                const chunk = allProductIds.slice(i, i + 400);
+                let rows = [];
+                try {
+                    rows = await odooCallKw("product.product", "read", [chunk], { fields: prodFields, context: rpcCtx });
+                } catch (err) {
+                    if (costAllowed && /access|denied|standard_price|صلاحية/i.test(err.message || "")) {
+                        costAllowed = false;
+                        prodFields = prodFields.filter(f => !prodMeta.costFields.includes(f));
+                        rows = await odooCallKw("product.product", "read", [chunk], { fields: prodFields, context: rpcCtx }).catch(() => []);
+                    }
+                }
+                if (Array.isArray(rows)) {
+                    rows.forEach(p => productDetailMap.set(p.id, p));
+                }
+            }
+
+            onProgress(92, "جاري تجهيز الحزمة وإرسالها للسيرفر المحلي...");
+            const products = allProductIds.map(pid => {
+                const p = productDetailMap.get(pid) || {};
+                const q = quantMap.get(pid) || { onHand: 0, available: 0 };
+                const rec = receiptMap.get(pid) || null;
+                let costVal = 0;
+                if (costAllowed) {
+                    for (const cf of prodMeta.costFields) {
+                        if (p[cf] !== undefined && p[cf] !== null && p[cf] !== false) {
+                            costVal = Number(p[cf]) || 0;
+                            break;
+                        }
+                    }
+                }
+                let gtinVal = "";
+                for (const gf of prodMeta.gtinPrimaryFields) {
+                    const clean = sanitizeBarcodeOrGtin(p[gf]);
+                    if (clean) { gtinVal = clean; break; }
+                }
+                const barcode = sanitizeBarcodeOrGtin(p.barcode) || gtinVal || "";
+                const catName = Array.isArray(p.categ_id) ? p.categ_id[1] : "عام";
+                const createdDate = p.create_date ? parseOdooUtcDateToLocalStr(p.create_date) : null;
+
+                return {
+                    id: pid,
+                    name: p.name || productNameHintMap.get(pid) || `صنف #${pid}`,
+                    code: p.default_code && typeof p.default_code === "string" ? p.default_code : "",
+                    barcode,
+                    category: catName || "عام",
+                    salePrice: p.lst_price !== undefined ? Number(p.lst_price) || 0 : 0,
+                    costPrice: Math.round(costVal * 100) / 100,
+                    onHand: roundQty(q.onHand),
+                    available: roundQty(q.available),
+                    createdDate,
+                    firstReceiptDate: rec ? rec.firstDate : null,
+                    lastReceiptDate: rec ? rec.lastDate : null,
+                    receiptCount: rec ? rec.dates.size : 0,
+                    totalReceivedQty: rec ? rec.totalQty : 0
+                };
+            });
+
+            const dailyItemSales = Array.from(dailySalesMap.values());
+            const prodCostMap = new Map(products.map(p => [p.id, p.costPrice]));
+            dailyItemSales.forEach(row => {
+                if (!row.c && row.q > 0) {
+                    const uc = prodCostMap.get(row.p) || 0;
+                    if (uc > 0) row.c = Math.round(row.q * uc * 100) / 100;
+                }
+            });
+
+            const branchName = branch.warehouseName || branch.configName || "الفرع";
+            const syncedAt = Date.now();
+            const syncedAtIso = new Date(syncedAt).toISOString();
+            const snapshot = {
+                version: 1,
+                syncedAt,
+                syncedAtIso,
+                branchName,
+                periodDays,
+                lookbackReceiptDays,
+                startDate: startDateStr,
+                endDate: todayStr,
+                branch: {
+                    name: branchName,
+                    configName: branch.configName || "",
+                    warehouseId: branch.warehouseId || null,
+                    locationId: branch.locationId || null,
+                    branchConfigIds: branch.branchConfigIds || []
+                },
+                currencySymbol: ctx.currencySymbol || "ر.س",
+                productsCount: products.length,
+                dailySalesCount: dailyItemSales.length,
+                products,
+                dailyItemSales,
+                dailyBranchTotals
+            };
+
+            const saveRes = await sendBgMessage("SAVE_ANALYTICS_SNAPSHOT", snapshot);
+            onProgress(100, saveRes && saveRes.savedToServer ? "✅ تمت المزامنة مع السيرفر الموحّد بنجاح" : "⚠️ تم السحب (تعذّر الحفظ في السيرفر المحلي)");
+            return { ok: true, savedToServer: Boolean(saveRes && saveRes.savedToServer), snapshot };
+        })();
+
+        try {
+            return await analyticsSyncInFlight;
+        } finally {
+            analyticsSyncInFlight = null;
+        }
+    }
+
+    async function fetchSingleItemMovementCard(options = {}) {
+        const branch = await resolvePosBranchContext();
+        let productId = options.productId ? Number(options.productId) : null;
+        const queryText = String(options.productName || options.query || "").trim();
+        const barcodeText = sanitizeBarcodeOrGtin(options.barcode || "");
+        const daysBack = options.daysBack !== undefined ? Number(options.daysBack) : 180;
+
+        const prodMeta = await discoverProductFields();
+        const searchFields = ["id", "name", "default_code", "barcode", "categ_id", "lst_price", "create_date", ...prodMeta.costFields];
+        const validFields = searchFields.filter((f, idx, arr) => (f === "id" || f === "name" || prodMeta.allKeys.has(f)) && arr.indexOf(f) === idx);
+
+        let productRow = null;
+        if (productId) {
+            const rows = await odooCallKw("product.product", "read", [[productId]], { fields: validFields }).catch(() => []);
+            if (Array.isArray(rows) && rows[0]) productRow = rows[0];
+        } else {
+            let domain = [];
+            if (barcodeText) {
+                domain = ["|", ["barcode", "=", barcodeText], ["default_code", "=", barcodeText]];
+            } else if (queryText) {
+                domain = ["|", "|", ["name", "ilike", queryText], ["default_code", "ilike", queryText], ["barcode", "=", queryText]];
+            }
+            if (domain.length > 0) {
+                const rows = await odooCallKw("product.product", "search_read", [domain], { fields: validFields, limit: 10 }).catch(() => []);
+                if (Array.isArray(rows) && rows[0]) {
+                    productRow = rows[0];
+                    productId = productRow.id;
+                }
+            }
+        }
+
+        if (!productId || !productRow) {
+            return { ok: false, error: "لم يتم العثور على الصنف في جوليب." };
+        }
+
+        let currentStock = 0;
+        if (branch.locationId) {
+            const qRows = await odooCallKw("stock.quant", "search_read", [
+                [["product_id", "=", productId], ["location_id", "child_of", branch.locationId], ["location_id.usage", "=", "internal"]]
+            ], { fields: ["quantity"] }).catch(() => []);
+            if (Array.isArray(qRows)) {
+                currentStock = roundQty(qRows.reduce((s, r) => s + (Number(r.quantity) || 0), 0));
+            }
+        }
+
+        const todayStr = getLocalDateStr();
+        const startDateStr = daysBack > 0 ? addDaysToIsoDate(todayStr, -daysBack) : null;
+        const startUtc = startDateStr ? toOdooUtcString(new Date(`${startDateStr}T00:00:00`)) : null;
+
+        let mlFields = {};
+        try {
+            mlFields = await odooCallKw("stock.move.line", "fields_get", [], { attributes: ["type"] });
+        } catch (_) {}
+        const mlQtyField = (mlFields && mlFields.quantity) ? "quantity" : ((mlFields && mlFields.qty_done) ? "qty_done" : "product_uom_qty");
+        const mlDomain = [["product_id", "=", productId], ["state", "=", "done"]];
+        if (startUtc) mlDomain.push(["date", ">=", startUtc]);
+        if (branch.locationId) {
+            mlDomain.push("|", ["location_id", "child_of", branch.locationId], ["location_dest_id", "child_of", branch.locationId]);
+        }
+
+        const mlSelectFields = ["id", "date", "location_id", "location_dest_id", mlQtyField, "reference", "picking_id", "move_id"].filter(f => mlFields && mlFields[f]);
+        let moveLines = await odooCallKw("stock.move.line", "search_read", [mlDomain], {
+            fields: mlSelectFields.length ? mlSelectFields : ["id", "date", "location_id", "location_dest_id", mlQtyField],
+            order: "date asc, id asc",
+            limit: 2000
+        }).catch(() => []);
+
+        if (!Array.isArray(moveLines)) moveLines = [];
+
+        const locIds = new Set();
+        const pickingIds = new Set();
+        moveLines.forEach(m => {
+            if (Array.isArray(m.location_id) && m.location_id[0]) locIds.add(m.location_id[0]);
+            if (Array.isArray(m.location_dest_id) && m.location_dest_id[0]) locIds.add(m.location_dest_id[0]);
+            if (Array.isArray(m.picking_id) && m.picking_id[0]) pickingIds.add(m.picking_id[0]);
+        });
+
+        const [locRows, pickRows, branchChildLocs] = await Promise.all([
+            locIds.size > 0
+                ? odooCallKw("stock.location", "read", [Array.from(locIds)], { fields: ["id", "name", "complete_name", "usage"] }).catch(() => [])
+                : Promise.resolve([]),
+            pickingIds.size > 0
+                ? odooCallKw("stock.picking", "read", [Array.from(pickingIds)], { fields: ["id", "name", "origin", "partner_id", "picking_type_id"] }).catch(() => [])
+                : Promise.resolve([]),
+            branch.locationId
+                ? odooCallKw("stock.location", "search_read", [[["id", "child_of", branch.locationId]]], { fields: ["id"] }).catch(() => [])
+                : Promise.resolve([])
+        ]);
+
+        const locMap = new Map((Array.isArray(locRows) ? locRows : []).map(l => [l.id, l]));
+        const pickMap = new Map((Array.isArray(pickRows) ? pickRows : []).map(pk => [pk.id, pk]));
+        const branchLocSet = new Set((Array.isArray(branchChildLocs) ? branchChildLocs : []).map(l => l.id));
+        if (branch.locationId) branchLocSet.add(branch.locationId);
+
+        const entries = [];
+        const dailyMap = new Map();
+        let totalIn = 0;
+        let totalOut = 0;
+        let firstReceiptDate = null;
+        let lastReceiptDate = null;
+        const receiptDates = new Set();
+
+        moveLines.forEach(m => {
+            const srcId = Array.isArray(m.location_id) ? m.location_id[0] : null;
+            const dstId = Array.isArray(m.location_dest_id) ? m.location_dest_id[0] : null;
+            const srcInBranch = srcId ? branchLocSet.has(srcId) : false;
+            const dstInBranch = dstId ? branchLocSet.has(dstId) : false;
+            if (srcInBranch && dstInBranch) return; // internal shelf transfer inside same branch
+
+            const rawQty = roundQty(m[mlQtyField]);
+            if (rawQty <= 0) return;
+
+            const srcLoc = locMap.get(srcId) || {};
+            const dstLoc = locMap.get(dstId) || {};
+            const pick = Array.isArray(m.picking_id) ? pickMap.get(m.picking_id[0]) : null;
+            const dateTime = formatOdooUtcToLocalTimeLabel(m.date);
+            const dateOnly = parseOdooUtcDateToLocalStr(m.date);
+
+            let qtyIn = 0;
+            let qtyOut = 0;
+            let kind = "adjustment";
+            let kindLabel = "حركة مخزنية";
+            let counterparty = "";
+
+            if (dstInBranch && !srcInBranch) {
+                qtyIn = rawQty;
+                totalIn = roundQty(totalIn + qtyIn);
+                const srcUsage = srcLoc.usage || "";
+                if (srcUsage === "supplier") {
+                    kind = "purchase_in";
+                    kindLabel = "وارد شراء من مورد";
+                } else if (srcUsage === "customer") {
+                    kind = "customer_return";
+                    kindLabel = "مرتجع من عميل";
+                } else if (srcUsage === "inventory") {
+                    kind = "inventory_adj";
+                    kindLabel = "تسوية جرد (زيادة)";
+                } else {
+                    kind = "transfer_in";
+                    kindLabel = "وارد تحويل للفرع";
+                }
+                if (kind === "purchase_in" || kind === "transfer_in") {
+                    if (!firstReceiptDate || dateOnly < firstReceiptDate) firstReceiptDate = dateOnly;
+                    if (!lastReceiptDate || dateOnly > lastReceiptDate) lastReceiptDate = dateOnly;
+                    receiptDates.add(dateOnly);
+                }
+                counterparty = (pick && Array.isArray(pick.partner_id) && pick.partner_id[1]) || srcLoc.complete_name || srcLoc.name || "";
+            } else if (srcInBranch && !dstInBranch) {
+                qtyOut = rawQty;
+                totalOut = roundQty(totalOut + qtyOut);
+                const dstUsage = dstLoc.usage || "";
+                if (dstUsage === "customer") {
+                    kind = "sale_out";
+                    kindLabel = "مبيعات / صرف عميل";
+                } else if (dstUsage === "supplier") {
+                    kind = "supplier_return";
+                    kindLabel = "مرتجع لمورد";
+                } else if (dstUsage === "inventory") {
+                    kind = "inventory_adj";
+                    kindLabel = "تسوية جرد (خصم)";
+                } else {
+                    kind = "transfer_out";
+                    kindLabel = "تحويل صادر من الفرع";
+                }
+                counterparty = (pick && Array.isArray(pick.partner_id) && pick.partner_id[1]) || dstLoc.complete_name || dstLoc.name || "";
+            } else {
+                return;
+            }
+
+            const ref = (m.reference || (pick && (pick.name || pick.origin)) || (Array.isArray(m.move_id) ? m.move_id[1] : "")) || "";
+            entries.push({
+                id: m.id,
+                date: dateOnly,
+                dateTime,
+                kind,
+                kindLabel,
+                reference: ref,
+                counterparty,
+                qtyIn,
+                qtyOut,
+                balanceAfter: 0
+            });
+
+            const dPrev = dailyMap.get(dateOnly) || { date: dateOnly, qtyIn: 0, qtyOut: 0 };
+            dPrev.qtyIn = roundQty(dPrev.qtyIn + qtyIn);
+            dPrev.qtyOut = roundQty(dPrev.qtyOut + qtyOut);
+            dailyMap.set(dateOnly, dPrev);
+        });
+
+        // Walk backwards from currentStock so every movement shows accurate balanceAfter
+        let runningBalance = currentStock;
+        for (let i = entries.length - 1; i >= 0; i--) {
+            entries[i].balanceAfter = roundQty(runningBalance);
+            runningBalance = roundQty(runningBalance - entries[i].qtyIn + entries[i].qtyOut);
+        }
+
+        const dailySeries = Array.from(dailyMap.values()).sort((a, b) => a.date.localeCompare(b.date));
+        let maxSingleDayOut = 0;
+        let maxSingleDayDate = null;
+        let activeOutDays = 0;
+        dailySeries.forEach(d => {
+            if (d.qtyOut > 0) {
+                activeOutDays++;
+                if (d.qtyOut > maxSingleDayOut) {
+                    maxSingleDayOut = d.qtyOut;
+                    maxSingleDayDate = d.date;
+                }
+            }
+        });
+
+        let costPrice = 0;
+        for (const cf of prodMeta.costFields) {
+            if (productRow[cf] !== undefined && productRow[cf] !== null && productRow[cf] !== false) {
+                costPrice = Number(productRow[cf]) || 0;
+                break;
+            }
+        }
+
+        return {
+            ok: true,
+            card: {
+                productId,
+                productName: productRow.name || queryText,
+                code: productRow.default_code || "",
+                barcode: sanitizeBarcodeOrGtin(productRow.barcode) || "",
+                category: Array.isArray(productRow.categ_id) ? productRow.categ_id[1] : "عام",
+                branchName: branch.warehouseName || branch.configName || "الفرع",
+                currentStock,
+                salePrice: Number(productRow.lst_price) || 0,
+                costPrice,
+                createdDate: productRow.create_date ? parseOdooUtcDateToLocalStr(productRow.create_date) : null,
+                daysBack,
+                totalIn,
+                totalOut,
+                firstReceiptDate,
+                lastReceiptDate,
+                receiptCount: receiptDates.size,
+                activeOutDays,
+                maxSingleDayOut,
+                maxSingleDayDate,
+                entries: entries.slice().reverse(), // newest first for display
+                dailySeries
+            }
+        };
+    }
+
+    async function openItemMovementAndSyncModal() {
+        closeActiveModal();
+        currentModalType = "movement";
+
+        const [settingsRes, cachedSnapRes] = await Promise.all([
+            sendBgMessage("GET_SETTINGS"),
+            sendBgMessage("GET_ANALYTICS_SNAPSHOT", { metaOnly: false })
+        ]);
+        const dataSoluUrl = (settingsRes && settingsRes.settings && settingsRes.settings.dataSoluAppUrl) || "https://data.ahesolu.com";
+        let currentSnap = (cachedSnapRes && cachedSnapRes.snapshot) || null;
+        let currentCard = null;
+        let activeTab = "sync";
+
+        const overlay = document.createElement("div");
+        overlay.id = "pfs-pos-overlay";
+        overlay.innerHTML = `
+            <div class="pfs-pos-card wide">
+                <div class="pfs-pos-header">
+                    <div class="pfs-pos-title-wrap">
+                        <h2 class="pfs-pos-title">📈 حركة الأصناف باليوم ومزامنة DataSolu</h2>
+                        <p class="pfs-pos-subtitle">سحب المبيعات اليومية والمخزون وتواريخ الدخول + التمييز بين السحب المنتظم والدفعات الكبيرة + كارت حركة صنف معين</p>
+                    </div>
+                    <button type="button" class="pfs-pos-close-x" id="pfsMoveDismiss" title="إغلاق">✕</button>
+                </div>
+
+                <div class="pfs-tab-bar" style="margin-bottom:12px;">
+                    <button type="button" class="pfs-tab-btn active" data-tab="sync">🔄 مزامنة DataSolu</button>
+                    <button type="button" class="pfs-tab-btn" data-tab="daily">📅 حركة الأصناف باليوم</button>
+                    <button type="button" class="pfs-tab-btn" data-tab="card">🔍 حركة صنف معين</button>
+                </div>
+
+                <!-- TAB 1: SYNC -->
+                <div id="pfsMoveTabSync">
+                    <div class="pfs-pos-field-row" style="margin-bottom:10px;">
+                        <div class="pfs-pos-field">
+                            <label>فترة سحب حركة الأصناف والمبيعات</label>
+                            <select class="pfs-select" id="pfsSyncPeriodSelect">
+                                <option value="30">آخر 30 يوم</option>
+                                <option value="60">آخر 60 يوم</option>
+                                <option value="90" selected>آخر 90 يوم (موصى به)</option>
+                                <option value="180">آخر 180 يوم (6 أشهر)</option>
+                                <option value="365">آخر 365 يوم (سنة)</option>
+                            </select>
+                        </div>
+                        <div class="pfs-pos-field" style="display:flex;align-items:flex-end;gap:8px;">
+                            <button type="button" class="pfs-pos-btn pfs-pos-btn-primary" id="pfsRunSyncBtn">🚀 سحب ومزامنة الآن</button>
+                            <button type="button" class="pfs-pos-btn pfs-pos-btn-accent" id="pfsOpenDataSoluFromModal">📊 فتح DataSolu</button>
+                        </div>
+                    </div>
+                    <div id="pfsSyncStatusTxt" style="font-size:12.5px;color:#cbd5e1;margin-bottom:6px;">جاهز للمزامنة مع DataSolu عبر السيرفر المحلي (8080).</div>
+                    <div class="pfs-progress-wrap"><div class="pfs-progress-bar" id="pfsSyncProgressBar"></div></div>
+                    <div id="pfsSyncSummaryCards" style="margin-top:12px;"></div>
+                </div>
+
+                <!-- TAB 2: DAILY ITEM MOVEMENT OVERVIEW -->
+                <div id="pfsMoveTabDaily" style="display:none;">
+                    <div class="pfs-pos-field-row" style="margin-bottom:10px;">
+                        <div class="pfs-pos-field">
+                            <label>فلترة النمط / الحالة</label>
+                            <select class="pfs-select" id="pfsDailyPatternFilter">
+                                <option value="all">كل الأصناف</option>
+                                <option value="regular">📅 سحب منتظم</option>
+                                <option value="bulk_spike">⚡ خرج كمية كبيرة مرة واحدة</option>
+                                <option value="new_recent">🆕 أصناف جديدة / واصلة قريب (آخر 30 يوم)</option>
+                                <option value="stale_onetime">🕰️ لم تدخل منذ >120 يوم أو اشتريت مرة</option>
+                            </select>
+                        </div>
+                        <div class="pfs-pos-field">
+                            <label>بحث بالاسم / الباركود</label>
+                            <input type="text" id="pfsDailySearchInput" placeholder="اكتب اسم الصنف...">
+                        </div>
+                    </div>
+                    <div class="pfs-table-preview" style="max-height:300px;">
+                        <table>
+                            <thead>
+                                <tr>
+                                    <th>الصنف</th><th>الرصيد</th><th>المباع</th><th>أيام البيع</th><th>أعلى يوم</th><th>النمط</th><th>آخر دخول</th><th>كارت</th>
+                                </tr>
+                            </thead>
+                            <tbody id="pfsDailyMoveBody"></tbody>
+                        </table>
+                    </div>
+                    <div class="pfs-pos-actions" style="margin-top:10px;">
+                        <button type="button" class="pfs-pos-btn pfs-pos-btn-primary" id="pfsExportDailyMoveXls">📥 تصدير حركة الأصناف باليوم (Excel)</button>
+                    </div>
+                </div>
+
+                <!-- TAB 3: SINGLE ITEM CARD -->
+                <div id="pfsMoveTabCard" style="display:none;">
+                    <div class="pfs-pos-field-row" style="margin-bottom:10px;">
+                        <div class="pfs-pos-field" style="flex:2;">
+                            <label>ابحث باسم الصنف أو امسح الباركود</label>
+                            <input type="text" id="pfsCardSearchInput" placeholder="مثال: Panadol أو باركود الصنف...">
+                        </div>
+                        <div class="pfs-pos-field">
+                            <label>الفترة</label>
+                            <select class="pfs-select" id="pfsCardDaysSelect">
+                                <option value="90">90 يوم</option>
+                                <option value="180" selected>180 يوم</option>
+                                <option value="365">365 يوم</option>
+                                <option value="0">كل الحركات</option>
+                            </select>
+                        </div>
+                        <div class="pfs-pos-field" style="display:flex;align-items:flex-end;">
+                            <button type="button" class="pfs-pos-btn pfs-pos-btn-primary" id="pfsCardFetchBtn">🔍 جلب الحركة</button>
+                        </div>
+                    </div>
+                    <div id="pfsCardMetaBox" style="font-size:12.5px;color:#cbd5e1;margin-bottom:8px;">أدخل اسم الصنف أو الباركود لعرض كارت الحركة التفصيلي.</div>
+                    <div class="pfs-table-preview" id="pfsCardTableWrap" style="display:none;max-height:290px;">
+                        <table>
+                            <thead>
+                                <tr><th>التاريخ</th><th>النوع</th><th>المرجع</th><th>الجهة</th><th>وارد (+)</th><th>صادر (-)</th><th>الرصيد</th></tr>
+                            </thead>
+                            <tbody id="pfsCardBody"></tbody>
+                        </table>
+                    </div>
+                    <div class="pfs-pos-actions" style="margin-top:10px;">
+                        <button type="button" class="pfs-pos-btn pfs-pos-btn-primary" id="pfsExportCardXls" disabled>📥 تصدير كارت الصنف (Excel)</button>
+                    </div>
+                </div>
+            </div>
+        `;
+        document.body.appendChild(overlay);
+
+        const dismiss = () => closeActiveModal();
+        overlay.querySelector("#pfsMoveDismiss").addEventListener("click", dismiss);
+        overlay.querySelector("#pfsOpenDataSoluFromModal").addEventListener("click", () => {
+            window.open(dataSoluUrl, "_blank");
+        });
+
+        const tabBtns = overlay.querySelectorAll(".pfs-tab-btn");
+        const tabPanels = {
+            sync: overlay.querySelector("#pfsMoveTabSync"),
+            daily: overlay.querySelector("#pfsMoveTabDaily"),
+            card: overlay.querySelector("#pfsMoveTabCard")
+        };
+        const switchTab = (nextTab) => {
+            activeTab = nextTab;
+            tabBtns.forEach(b => b.classList.toggle("active", b.getAttribute("data-tab") === nextTab));
+            Object.keys(tabPanels).forEach(k => {
+                tabPanels[k].style.display = k === nextTab ? "block" : "none";
+            });
+            if (nextTab === "daily") renderDailyMoveTable();
+        };
+        tabBtns.forEach(b => b.addEventListener("click", () => switchTab(b.getAttribute("data-tab"))));
+
+        function analyzeSnapshotPreview(snap) {
+            if (!snap || !Array.isArray(snap.products)) return [];
+            const prodMap = new Map(snap.products.map(p => [p.id, p]));
+            const byProd = new Map();
+            (snap.dailyItemSales || []).forEach(s => {
+                if (!byProd.has(s.p)) byProd.set(s.p, []);
+                byProd.get(s.p).push(s);
+            });
+            const today = getLocalDateStr();
+            const daysDiff = (d1, d2) => Math.max(0, Math.round((new Date(`${d2}T12:00:00`) - new Date(`${d1}T12:00:00`)) / 86400000));
+
+            return snap.products.map(p => {
+                const days = byProd.get(p.id) || [];
+                const sold = days.reduce((a, x) => a + (Number(x.q) || 0), 0);
+                let maxQ = 0;
+                let maxD = "";
+                let activeDays = 0;
+                days.forEach(x => {
+                    if (x.q > 0) {
+                        activeDays++;
+                        if (x.q > maxQ) { maxQ = x.q; maxD = x.d; }
+                    }
+                });
+                const maxShare = sold > 0 ? (maxQ / sold) * 100 : 0;
+                let pattern = "no_sales";
+                if (sold > 0) {
+                    if (sold >= 2 && (maxShare >= 60 || (activeDays <= 2 && maxQ >= 4 && maxShare >= 50))) pattern = "bulk_spike";
+                    else if (activeDays >= 3 && maxShare < 55) pattern = "regular";
+                    else pattern = "sporadic";
+                }
+                const firstD = p.firstReceiptDate || p.createdDate;
+                const isNew = Boolean((firstD && daysDiff(firstD, today) <= 30) || (p.lastReceiptDate && daysDiff(p.lastReceiptDate, today) <= 30));
+                const isStale = Boolean((p.lastReceiptDate && daysDiff(p.lastReceiptDate, today) >= 120) || (p.receiptCount === 1 && !isNew));
+                return { ...p, sold, activeDays, maxQ, maxD, maxShare: Math.round(maxShare), pattern, isNew, isStale };
+            }).sort((a, b) => b.sold - a.sold);
+        }
+
+        function renderSyncSummary() {
+            const box = overlay.querySelector("#pfsSyncSummaryCards");
+            if (!currentSnap || !Array.isArray(currentSnap.products)) {
+                box.innerHTML = `<div class="pfs-pos-card" style="padding:10px;background:#0f172a;border-radius:10px;color:#94a3b8;">لم يتم سحب لقطة تحليلية بعد. اضغط «سحب ومزامنة الآن».</div>`;
+                return;
+            }
+            const analyzed = analyzeSnapshotPreview(currentSnap);
+            const regCnt = analyzed.filter(x => x.pattern === "regular").length;
+            const bulkCnt = analyzed.filter(x => x.pattern === "bulk_spike").length;
+            const newCnt = analyzed.filter(x => x.isNew).length;
+            const staleCnt = analyzed.filter(x => x.isStale).length;
+            const dt = currentSnap.syncedAt ? new Date(currentSnap.syncedAt).toLocaleString("ar-EG") : "";
+            box.innerHTML = `
+                <div class="pfs-pos-badges">
+                    <span class="pfs-pos-badge ok">🏥 الفرع: ${escapeHtml(currentSnap.branchName || (currentSnap.branch && currentSnap.branch.name) || "")}</span>
+                    <span class="pfs-pos-badge">📦 الأصناف: ${currentSnap.products.length}</span>
+                    <span class="pfs-pos-badge">📅 سطور يومية: ${(currentSnap.dailyItemSales || []).length}</span>
+                    <span class="pfs-pos-badge ok">📅 منتظم: ${regCnt}</span>
+                    <span class="pfs-pos-badge warn">⚡ دفعة كبيرة: ${bulkCnt}</span>
+                    <span class="pfs-pos-badge ok">🆕 جديد/واصل قريب: ${newCnt}</span>
+                    <span class="pfs-pos-badge">🕰️ لم يدخل/مرة واحدة: ${staleCnt}</span>
+                </div>
+                <div style="font-size:11.5px;color:#94a3b8;margin-top:6px;">آخر مزامنة: ${escapeHtml(dt)} (${currentSnap.startDate || ""} ← ${currentSnap.endDate || ""})</div>
+            `;
+        }
+
+        function renderDailyMoveTable() {
+            const tbody = overlay.querySelector("#pfsDailyMoveBody");
+            const filterVal = overlay.querySelector("#pfsDailyPatternFilter").value;
+            const q = overlay.querySelector("#pfsDailySearchInput").value.trim().toLowerCase();
+            let list = analyzeSnapshotPreview(currentSnap);
+            if (filterVal === "regular") list = list.filter(x => x.pattern === "regular");
+            else if (filterVal === "bulk_spike") list = list.filter(x => x.pattern === "bulk_spike");
+            else if (filterVal === "new_recent") list = list.filter(x => x.isNew);
+            else if (filterVal === "stale_onetime") list = list.filter(x => x.isStale);
+            if (q) list = list.filter(x => (x.name || "").toLowerCase().includes(q) || (x.barcode || "").includes(q));
+
+            if (list.length === 0) {
+                tbody.innerHTML = `<tr><td colspan="8" style="text-align:center;color:#94a3b8;">لا توجد أصناف مطابقة — اضغط «سحب ومزامنة الآن» أولاً.</td></tr>`;
+                return;
+            }
+            tbody.innerHTML = list.slice(0, 120).map(r => {
+                const patLabel = r.pattern === "regular"
+                    ? "📅 منتظم"
+                    : r.pattern === "bulk_spike"
+                    ? `⚡ دفعة (${r.maxShare}%)`
+                    : r.pattern === "sporadic" ? "متقطع" : "بلا بيع";
+                return `
+                    <tr>
+                        <td>${escapeHtml(r.name)}${r.isNew ? " 🆕" : ""}</td>
+                        <td>${r.onHand}</td>
+                        <td>${r.sold}</td>
+                        <td>${r.activeDays}</td>
+                        <td>${r.maxQ > 0 ? `${r.maxQ} (${r.maxD})` : "-"}</td>
+                        <td>${patLabel}</td>
+                        <td>${escapeHtml(r.lastReceiptDate || "-")}</td>
+                        <td><button type="button" class="pfs-pos-btn-mini pfs-open-card-row" data-pid="${r.id}" data-pname="${escapeHtml(r.name)}">كارت</button></td>
+                    </tr>
+                `;
+            }).join("");
+
+            tbody.querySelectorAll(".pfs-open-card-row").forEach(btn => {
+                btn.addEventListener("click", () => {
+                    const pid = Number(btn.getAttribute("data-pid"));
+                    const pname = btn.getAttribute("data-pname");
+                    overlay.querySelector("#pfsCardSearchInput").value = pname;
+                    switchTab("card");
+                    loadCard({ productId: pid, productName: pname });
+                });
+            });
+        }
+
+        async function loadCard(params) {
+            const metaBox = overlay.querySelector("#pfsCardMetaBox");
+            const tblWrap = overlay.querySelector("#pfsCardTableWrap");
+            const tbody = overlay.querySelector("#pfsCardBody");
+            const expBtn = overlay.querySelector("#pfsExportCardXls");
+            metaBox.textContent = "جاري جلب حركات الصنف من جوليب...";
+            tblWrap.style.display = "none";
+            expBtn.disabled = true;
+
+            const daysBack = Number(overlay.querySelector("#pfsCardDaysSelect").value) || 0;
+            const res = await fetchSingleItemMovementCard({ ...params, daysBack });
+            if (!res || !res.ok || !res.card) {
+                metaBox.textContent = (res && res.error) || "تعذّر جلب حركة الصنف.";
+                return;
+            }
+            currentCard = res.card;
+            metaBox.innerHTML = `
+                <div class="pfs-pos-badges">
+                    <span class="pfs-pos-badge ok">💊 ${escapeHtml(currentCard.productName)}</span>
+                    <span class="pfs-pos-badge">الرصيد الحالي: ${currentCard.currentStock}</span>
+                    <span class="pfs-pos-badge ok">وارد (+): ${currentCard.totalIn}</span>
+                    <span class="pfs-pos-badge warn">صادر (-): ${currentCard.totalOut}</span>
+                    <span class="pfs-pos-badge">أول دخول: ${escapeHtml(currentCard.firstReceiptDate || "-")}</span>
+                    <span class="pfs-pos-badge">آخر دخول: ${escapeHtml(currentCard.lastReceiptDate || "-")}</span>
+                    <span class="pfs-pos-badge">أعلى سحب بيوم: ${currentCard.maxSingleDayOut} (${escapeHtml(currentCard.maxSingleDayDate || "-")})</span>
+                </div>
+            `;
+            tblWrap.style.display = "block";
+            expBtn.disabled = currentCard.entries.length === 0;
+            tbody.innerHTML = currentCard.entries.slice(0, 200).map(e => `
+                <tr>
+                    <td style="direction:ltr;">${escapeHtml(e.dateTime || e.date)}</td>
+                    <td>${escapeHtml(e.kindLabel)}</td>
+                    <td>${escapeHtml(e.reference || "-")}</td>
+                    <td>${escapeHtml(e.counterparty || "-")}</td>
+                    <td style="color:#34d399;font-weight:700;">${e.qtyIn > 0 ? `+${e.qtyIn}` : "-"}</td>
+                    <td style="color:#fbbf24;font-weight:700;">${e.qtyOut > 0 ? `-${e.qtyOut}` : "-"}</td>
+                    <td><strong>${e.balanceAfter}</strong></td>
+                </tr>
+            `).join("");
+        }
+
+        overlay.querySelector("#pfsRunSyncBtn").addEventListener("click", async () => {
+            const btn = overlay.querySelector("#pfsRunSyncBtn");
+            const statusTxt = overlay.querySelector("#pfsSyncStatusTxt");
+            const bar = overlay.querySelector("#pfsSyncProgressBar");
+            const periodDays = Number(overlay.querySelector("#pfsSyncPeriodSelect").value) || 90;
+            btn.disabled = true;
+            try {
+                const res = await fetchBranchAnalyticsSnapshot({
+                    periodDays,
+                    onProgress: (pct, msg) => {
+                        bar.style.width = `${pct}%`;
+                        statusTxt.textContent = msg;
+                    }
+                });
+                if (res && res.snapshot) {
+                    currentSnap = res.snapshot;
+                    renderSyncSummary();
+                    showToast("✅ تمت مزامنة حركة الأصناف والمبيعات مع DataSolu");
+                }
+            } catch (err) {
+                statusTxt.textContent = `حدث خطأ: ${err.message}`;
+            } finally {
+                btn.disabled = false;
+            }
+        });
+
+        overlay.querySelector("#pfsDailyPatternFilter").addEventListener("change", renderDailyMoveTable);
+        overlay.querySelector("#pfsDailySearchInput").addEventListener("input", renderDailyMoveTable);
+        overlay.querySelector("#pfsExportDailyMoveXls").addEventListener("click", () => {
+            if (!currentSnap) return;
+            const analyzed = analyzeSnapshotPreview(currentSnap);
+            const headers = ["الصنف", "الكود", "الباركود", "القسم", "الرصيد", "المباع", "أيام البيع", "أعلى يوم", "تاريخ أعلى يوم", "نسبة أعلى يوم %", "النمط", "أول دخول", "آخر دخول", "عدد التوريدات"];
+            const rows = analyzed.map(r => [
+                { type: "String", val: r.name || "" },
+                { type: "String", val: r.code || "", styleId: "txt" },
+                { type: "String", val: r.barcode || "", styleId: "txt" },
+                { type: "String", val: r.category || "" },
+                { type: "Number", val: r.onHand || 0 },
+                { type: "Number", val: r.sold || 0 },
+                { type: "Number", val: r.activeDays || 0 },
+                { type: "Number", val: r.maxQ || 0 },
+                { type: "String", val: r.maxD || "" },
+                { type: "Number", val: r.maxShare || 0 },
+                { type: "String", val: r.pattern },
+                { type: "String", val: r.firstReceiptDate || "" },
+                { type: "String", val: r.lastReceiptDate || "" },
+                { type: "Number", val: r.receiptCount || 0 }
+            ]);
+            downloadExcelSpreadsheetXml([{ name: "Daily_Item_Movement", headers, rows }], `Juleb_Item_Movement_${getLocalDateStr()}.xls`);
+            showToast("📥 تم تصدير حركة الأصناف باليوم");
+        });
+
+        overlay.querySelector("#pfsCardFetchBtn").addEventListener("click", () => {
+            const val = overlay.querySelector("#pfsCardSearchInput").value.trim();
+            if (!val) return;
+            const isCode = /^\d{6,14}$/.test(val);
+            loadCard(isCode ? { barcode: val } : { productName: val });
+        });
+        overlay.querySelector("#pfsCardSearchInput").addEventListener("keydown", (e) => {
+            if (e.key === "Enter") overlay.querySelector("#pfsCardFetchBtn").click();
+        });
+        overlay.querySelector("#pfsExportCardXls").addEventListener("click", () => {
+            if (!currentCard) return;
+            const headers = ["التاريخ والوقت", "نوع الحركة", "المرجع", "الجهة", "وارد (+)", "صادر (-)", "الرصيد بعد الحركة"];
+            const rows = currentCard.entries.map(e => [
+                { type: "String", val: e.dateTime || e.date },
+                { type: "String", val: e.kindLabel },
+                { type: "String", val: e.reference || "" },
+                { type: "String", val: e.counterparty || "" },
+                { type: "Number", val: e.qtyIn || 0 },
+                { type: "Number", val: e.qtyOut || 0 },
+                { type: "Number", val: e.balanceAfter || 0 }
+            ]);
+            downloadExcelSpreadsheetXml([{ name: "Item_Movement_Card", headers, rows }], `Item_Card_${(currentCard.productName || "Item").replace(/[^\w\u0600-\u06FF]+/g, "_").slice(0, 30)}.xls`);
+        });
+
+        renderSyncSummary();
+    }
+
+    // -------------------------------------------------------------
     // CASH OPENING / CLOSING MODALS
     // -------------------------------------------------------------
     function buildDenomGridHtml(currencySymbol) {
@@ -4713,12 +5759,37 @@
         } else if (msg.type === "TRIGGER_PAYMENTS_MODAL") {
             openDailyPaymentsModal();
             sendResponse({ ok: true });
+        } else if (msg.type === "TRIGGER_MOVEMENT_MODAL") {
+            openItemMovementAndSyncModal();
+            sendResponse({ ok: true });
         } else if (msg.type === "TOGGLE_TOOLBAR_VISIBILITY") {
             toolbarState.hidden = !toolbarState.hidden;
             saveToolbarState().then(() => renderFloatingToolbar());
             sendResponse({ ok: true, hidden: toolbarState.hidden });
+        } else if (msg.type === "RUN_ANALYTICS_SYNC") {
+            fetchBranchAnalyticsSnapshot(msg.payload || {})
+                .then(res => sendResponse(res))
+                .catch(err => sendResponse({ ok: false, error: err && err.message ? err.message : String(err) }));
+            return true;
+        } else if (msg.type === "FETCH_ITEM_MOVEMENT_CARD") {
+            fetchSingleItemMovementCard(msg.payload || {})
+                .then(res => sendResponse(res))
+                .catch(err => sendResponse({ ok: false, error: err && err.message ? err.message : String(err) }));
+            return true;
         }
     });
+
+    async function scheduleAutoAnalyticsSync() {
+        if (isLoginPage()) return;
+        try {
+            const meta = await sendBgMessage("GET_ANALYTICS_SNAPSHOT", { metaOnly: true });
+            const lastAt = (meta && meta.updatedAt) ? Number(meta.updatedAt) : 0;
+            const ageMs = Date.now() - lastAt;
+            if (!meta || !meta.exists || ageMs > 30 * 60 * 1000) {
+                await fetchBranchAnalyticsSnapshot({ periodDays: 90 });
+            }
+        } catch (_) {}
+    }
 
     (async () => {
         await loadToolbarState();
@@ -4726,5 +5797,6 @@
         setupPassiveBarcodeListener();
         hookSpaNavigation();
         handleRouteCheck(true);
+        setTimeout(scheduleAutoAnalyticsSync, 7000);
     })();
 })();
