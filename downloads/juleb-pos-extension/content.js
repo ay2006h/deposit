@@ -4320,42 +4320,40 @@
             onProgress(65, "جاري فحص تواريخ دخول الأصناف والتوريدات للفرع...");
             const receiptMap = new Map(); // pid -> { firstDate, lastDate, dates: Set, totalQty }
             if (branch.locationId) {
+                const branchChildLocRows = await odooCallKw("stock.location", "search_read", [
+                    [["id", "child_of", branch.locationId]]
+                ], { fields: ["id"] }).catch(() => []);
+                const branchChildLocIds = Array.from(new Set([
+                    branch.locationId,
+                    ...(Array.isArray(branchChildLocRows) ? branchChildLocRows.map(l => l.id).filter(Boolean) : [])
+                ]));
+
+                let mlMeta = {};
+                try {
+                    mlMeta = await odooCallKw("stock.move.line", "fields_get", [], { attributes: ["type"] });
+                } catch (_) {}
+                const mlQtyField = (mlMeta && mlMeta.quantity) ? "quantity" : ((mlMeta && mlMeta.qty_done) ? "qty_done" : "product_uom_qty");
+
                 let moveMeta = {};
                 try {
                     moveMeta = await odooCallKw("stock.move", "fields_get", [], { attributes: ["type"] });
                 } catch (_) {}
                 const moveQtyField = (moveMeta && moveMeta.quantity) ? "quantity" : ((moveMeta && moveMeta.quantity_done) ? "quantity_done" : "product_uom_qty");
-                const buildMoveDomain = (withUsageFilter) => {
+
+                const buildValidIncomingDomain = (withUsageFilter, withDateCutoff = true) => {
                     const d = [
                         ["state", "=", "done"],
-                        ["location_dest_id", "child_of", branch.locationId],
-                        ["location_id", "not child_of", branch.locationId],
-                        ["date", ">=", receiptStartUtc]
+                        ["location_dest_id", "in", branchChildLocIds],
+                        ["location_id", "not in", branchChildLocIds]
                     ];
+                    if (withDateCutoff) {
+                        d.push(["date", ">=", receiptStartUtc]);
+                    }
                     if (withUsageFilter) {
                         d.push(["location_id.usage", "in", ["supplier", "internal", "transit"]]);
                     }
                     return d;
                 };
-
-                let moveGroups = null;
-                try {
-                    moveGroups = await odooCallKw("stock.move", "read_group", [
-                        buildMoveDomain(true),
-                        ["product_id", `${moveQtyField}:sum`],
-                        ["product_id", "date:day"]
-                    ], { lazy: false, context: { lang: "en_US" } });
-                } catch (_) {
-                    try {
-                        moveGroups = await odooCallKw("stock.move", "read_group", [
-                            buildMoveDomain(false),
-                            ["product_id", `${moveQtyField}:sum`],
-                            ["product_id", "date:day"]
-                        ], { lazy: false, context: { lang: "en_US" } });
-                    } catch (__) {
-                        moveGroups = null;
-                    }
-                }
 
                 const recordReceipt = (pid, dayStr, qty) => {
                     if (!pid || !dayStr) return;
@@ -4370,24 +4368,150 @@
                     entry.totalQty = roundQty(entry.totalQty + (Number(qty) || 0));
                 };
 
-                if (Array.isArray(moveGroups)) {
-                    moveGroups.forEach(g => {
+                // 1) Try stock.move.line read_group first (using valid `in` / `not in` operators — NEVER invalid `not child_of`)
+                let incomingGroups = await safeReadGroup(
+                    "stock.move.line",
+                    buildValidIncomingDomain(true, true),
+                    ["product_id", `${mlQtyField}:sum`],
+                    ["product_id", mlQtyField],
+                    ["product_id", "date:day"],
+                    { context: { lang: "en_US" } }
+                );
+                let usedModel = "stock.move.line";
+                let usedQtyField = mlQtyField;
+
+                if (incomingGroups === null) {
+                    incomingGroups = await safeReadGroup(
+                        "stock.move.line",
+                        buildValidIncomingDomain(false, true),
+                        ["product_id", `${mlQtyField}:sum`],
+                        ["product_id", mlQtyField],
+                        ["product_id", "date:day"],
+                        { context: { lang: "en_US" } }
+                    );
+                }
+
+                // 2) Fallback to stock.move read_group
+                if (incomingGroups === null) {
+                    usedModel = "stock.move";
+                    usedQtyField = moveQtyField;
+                    incomingGroups = await safeReadGroup(
+                        "stock.move",
+                        buildValidIncomingDomain(true, true),
+                        ["product_id", `${moveQtyField}:sum`],
+                        ["product_id", moveQtyField],
+                        ["product_id", "date:day"],
+                        { context: { lang: "en_US" } }
+                    );
+                    if (incomingGroups === null) {
+                        incomingGroups = await safeReadGroup(
+                            "stock.move",
+                            buildValidIncomingDomain(false, true),
+                            ["product_id", `${moveQtyField}:sum`],
+                            ["product_id", moveQtyField],
+                            ["product_id", "date:day"],
+                            { context: { lang: "en_US" } }
+                        );
+                    }
+                }
+
+                if (Array.isArray(incomingGroups)) {
+                    incomingGroups.forEach(g => {
                         const pid = Array.isArray(g.product_id) ? g.product_id[0] : null;
                         const dayStr = parseOdooGroupDayToIso(g["date:day"], g.__range && g.__range["date:day"]);
-                        recordReceipt(pid, dayStr, g[moveQtyField]);
+                        recordReceipt(pid, dayStr, g[usedQtyField]);
                     });
                 } else {
-                    const moves = await odooCallKw("stock.move", "search_read", [buildMoveDomain(false)], {
-                        fields: ["product_id", "date", moveQtyField],
+                    // 3) Fallback search_read
+                    const moves = await odooCallKw("stock.move.line", "search_read", [buildValidIncomingDomain(false, true)], {
+                        fields: ["product_id", "date", mlQtyField],
                         order: "date desc",
-                        limit: 12000
+                        limit: 15000
                     }).catch(() => []);
                     if (Array.isArray(moves)) {
                         moves.forEach(m => {
                             const pid = Array.isArray(m.product_id) ? m.product_id[0] : null;
                             const dayStr = parseOdooUtcDateToLocalStr(m.date);
-                            recordReceipt(pid, dayStr, m[moveQtyField]);
+                            recordReceipt(pid, dayStr, m[mlQtyField]);
                         });
+                    }
+                }
+
+                // 4) Full-history backfill for stocked items older than receiptStartUtc
+                const stockedMissingReceiptIds = [];
+                quantMap.forEach((q, pid) => {
+                    if (q && (q.onHand > 0 || q.available > 0) && !receiptMap.has(pid)) {
+                        stockedMissingReceiptIds.push(pid);
+                    }
+                });
+
+                if (stockedMissingReceiptIds.length > 0) {
+                    onProgress(70, `جاري استكمال تواريخ التوريد الأقدم لـ ${stockedMissingReceiptIds.length} صنف متوفر...`);
+                    for (let i = 0; i < stockedMissingReceiptIds.length; i += 400) {
+                        const chunk = stockedMissingReceiptIds.slice(i, i + 400);
+                        const histDomWithUsage = [
+                            ["product_id", "in", chunk],
+                            ...buildValidIncomingDomain(true, false)
+                        ];
+                        const histDomPlain = [
+                            ["product_id", "in", chunk],
+                            ...buildValidIncomingDomain(false, false)
+                        ];
+
+                        let minMaxGroups = null;
+                        try {
+                            minMaxGroups = await odooCallKw("stock.move.line", "read_group", [
+                                histDomWithUsage,
+                                ["product_id", "first_dt:min(date)", "last_dt:max(date)", `${mlQtyField}:sum`],
+                                ["product_id"]
+                            ], { lazy: false, context: { lang: "en_US" } });
+                        } catch (_) {
+                            minMaxGroups = null;
+                        }
+
+                        if (Array.isArray(minMaxGroups) && minMaxGroups.length > 0) {
+                            minMaxGroups.forEach(g => {
+                                const pid = Array.isArray(g.product_id) ? g.product_id[0] : null;
+                                const fDt = g.first_dt ? parseOdooUtcDateToLocalStr(g.first_dt) : "";
+                                const lDt = g.last_dt ? parseOdooUtcDateToLocalStr(g.last_dt) : "";
+                                const cnt = Number(g.__count || g.product_id_count || 1);
+                                const qTotal = Number(g[mlQtyField]) || 0;
+                                if (pid && (fDt || lDt)) {
+                                    receiptMap.set(pid, {
+                                        firstDate: fDt || lDt,
+                                        lastDate: lDt || fDt,
+                                        dates: new Set(Array.from({ length: Math.max(1, cnt) }, (_, idx) => idx === 0 ? (lDt || fDt) : `${lDt || fDt}#${idx}`)),
+                                        totalQty: roundQty(qTotal)
+                                    });
+                                }
+                            });
+                        } else {
+                            let dayGroups = await safeReadGroup(
+                                "stock.move.line",
+                                histDomWithUsage,
+                                ["product_id", `${mlQtyField}:sum`],
+                                ["product_id", mlQtyField],
+                                ["product_id", "date:day"],
+                                { context: { lang: "en_US" } }
+                            );
+                            if (dayGroups === null) {
+                                dayGroups = await safeReadGroup(
+                                    "stock.move.line",
+                                    histDomPlain,
+                                    ["product_id", `${mlQtyField}:sum`],
+                                    ["product_id", mlQtyField],
+                                    ["product_id", "date:day"],
+                                    { context: { lang: "en_US" } }
+                                );
+                            }
+                            if (Array.isArray(dayGroups)) {
+                                dayGroups.forEach(g => {
+                                    const pid = Array.isArray(g.product_id) ? g.product_id[0] : null;
+                                    const dayStr = parseOdooGroupDayToIso(g["date:day"], g.__range && g.__range["date:day"]);
+                                    recordReceipt(pid, dayStr, g[mlQtyField]);
+                                });
+                            }
+                        }
                     }
                 }
             }
@@ -4698,6 +4822,14 @@
         const dailyMap = new Map();
         let totalIn = 0;
         let totalOut = 0;
+        let totalPurchaseIn = 0;
+        let totalTransferIn = 0;
+        let totalCustomerReturn = 0;
+        let totalSalesOut = 0;
+        let totalTransferOut = 0;
+        let totalSupplierReturn = 0;
+        let totalAdjIn = 0;
+        let totalAdjOut = 0;
         let firstReceiptDate = null;
         let lastReceiptDate = null;
         const receiptDates = new Set();
@@ -4730,16 +4862,20 @@
                 const srcUsage = srcLoc.usage || "";
                 if (srcUsage === "supplier") {
                     kind = "purchase_in";
-                    kindLabel = "وارد شراء من مورد";
+                    kindLabel = "توريد / شراء من مورد";
+                    totalPurchaseIn = roundQty(totalPurchaseIn + qtyIn);
                 } else if (srcUsage === "customer") {
                     kind = "customer_return";
                     kindLabel = "مرتجع من عميل";
+                    totalCustomerReturn = roundQty(totalCustomerReturn + qtyIn);
                 } else if (srcUsage === "inventory") {
                     kind = "inventory_adj";
                     kindLabel = "تسوية جرد (زيادة)";
+                    totalAdjIn = roundQty(totalAdjIn + qtyIn);
                 } else {
                     kind = "transfer_in";
-                    kindLabel = "وارد تحويل للفرع";
+                    kindLabel = "تحويل وارد من مخزن";
+                    totalTransferIn = roundQty(totalTransferIn + qtyIn);
                 }
                 if (kind === "purchase_in" || kind === "transfer_in") {
                     if (!firstReceiptDate || dateOnly < firstReceiptDate) firstReceiptDate = dateOnly;
@@ -4753,16 +4889,20 @@
                 const dstUsage = dstLoc.usage || "";
                 if (dstUsage === "customer") {
                     kind = "sale_out";
-                    kindLabel = "مبيعات / صرف عميل";
+                    kindLabel = "مبيعات عميل";
+                    totalSalesOut = roundQty(totalSalesOut + qtyOut);
                 } else if (dstUsage === "supplier") {
                     kind = "supplier_return";
                     kindLabel = "مرتجع لمورد";
+                    totalSupplierReturn = roundQty(totalSupplierReturn + qtyOut);
                 } else if (dstUsage === "inventory") {
                     kind = "inventory_adj";
                     kindLabel = "تسوية جرد (خصم)";
+                    totalAdjOut = roundQty(totalAdjOut + qtyOut);
                 } else {
                     kind = "transfer_out";
-                    kindLabel = "تحويل صادر من الفرع";
+                    kindLabel = "تحويل صادر لمخزن آخر";
+                    totalTransferOut = roundQty(totalTransferOut + qtyOut);
                 }
                 counterparty = (pick && Array.isArray(pick.partner_id) && pick.partner_id[1]) || dstLoc.complete_name || dstLoc.name || "";
             } else {
@@ -4783,9 +4923,23 @@
                 balanceAfter: 0
             });
 
-            const dPrev = dailyMap.get(dateOnly) || { date: dateOnly, qtyIn: 0, qtyOut: 0 };
+            const dPrev = dailyMap.get(dateOnly) || {
+                date: dateOnly,
+                qtyIn: 0,
+                qtyOut: 0,
+                purchaseIn: 0,
+                transferIn: 0,
+                salesOut: 0,
+                transferOut: 0,
+                otherOut: 0
+            };
             dPrev.qtyIn = roundQty(dPrev.qtyIn + qtyIn);
             dPrev.qtyOut = roundQty(dPrev.qtyOut + qtyOut);
+            if (kind === "purchase_in") dPrev.purchaseIn = roundQty(dPrev.purchaseIn + qtyIn);
+            else if (kind === "transfer_in") dPrev.transferIn = roundQty(dPrev.transferIn + qtyIn);
+            if (kind === "sale_out") dPrev.salesOut = roundQty(dPrev.salesOut + qtyOut);
+            else if (kind === "transfer_out") dPrev.transferOut = roundQty(dPrev.transferOut + qtyOut);
+            else if (qtyOut > 0) dPrev.otherOut = roundQty(dPrev.otherOut + qtyOut);
             dailyMap.set(dateOnly, dPrev);
         });
 
@@ -4799,14 +4953,23 @@
         const dailySeries = Array.from(dailyMap.values()).sort((a, b) => a.date.localeCompare(b.date));
         let maxSingleDayOut = 0;
         let maxSingleDayDate = null;
+        let maxSingleDaySales = 0;
+        let maxSingleDaySalesDate = null;
         let activeOutDays = 0;
         dailySeries.forEach(d => {
-            if (d.qtyOut > 0) {
+            const effSale = d.salesOut || 0;
+            if (effSale > 0) {
                 activeOutDays++;
-                if (d.qtyOut > maxSingleDayOut) {
-                    maxSingleDayOut = d.qtyOut;
-                    maxSingleDayDate = d.date;
+                if (effSale > maxSingleDaySales) {
+                    maxSingleDaySales = effSale;
+                    maxSingleDaySalesDate = d.date;
                 }
+            } else if (d.qtyOut > 0 && totalSalesOut === 0) {
+                activeOutDays++;
+            }
+            if (d.qtyOut > maxSingleDayOut) {
+                maxSingleDayOut = d.qtyOut;
+                maxSingleDayDate = d.date;
             }
         });
 
@@ -4834,12 +4997,22 @@
                 daysBack,
                 totalIn,
                 totalOut,
+                totalPurchaseIn,
+                totalTransferIn,
+                totalCustomerReturn,
+                totalSalesOut,
+                totalTransferOut,
+                totalSupplierReturn,
+                totalAdjIn,
+                totalAdjOut,
                 firstReceiptDate,
                 lastReceiptDate,
                 receiptCount: receiptDates.size,
                 activeOutDays,
-                maxSingleDayOut,
-                maxSingleDayDate,
+                maxSingleDayOut: totalSalesOut > 0 ? maxSingleDaySales : maxSingleDayOut,
+                maxSingleDayDate: totalSalesOut > 0 ? maxSingleDaySalesDate : maxSingleDayDate,
+                maxSingleDaySales,
+                maxSingleDaySalesDate,
                 entries: entries.slice().reverse(), // newest first for display
                 dailySeries
             }
@@ -5117,30 +5290,56 @@
                 return;
             }
             currentCard = res.card;
+            const salesOutDisp = currentCard.totalSalesOut !== undefined ? currentCard.totalSalesOut : currentCard.totalOut;
+            const transOutDisp = currentCard.totalTransferOut || 0;
+            const purchInDisp = currentCard.totalPurchaseIn !== undefined ? currentCard.totalPurchaseIn : currentCard.totalIn;
+            const transInDisp = currentCard.totalTransferIn || 0;
             metaBox.innerHTML = `
                 <div class="pfs-pos-badges">
                     <span class="pfs-pos-badge ok">💊 ${escapeHtml(currentCard.productName)}</span>
                     <span class="pfs-pos-badge">الرصيد الحالي: ${currentCard.currentStock}</span>
-                    <span class="pfs-pos-badge ok">وارد (+): ${currentCard.totalIn}</span>
-                    <span class="pfs-pos-badge warn">صادر (-): ${currentCard.totalOut}</span>
-                    <span class="pfs-pos-badge">أول دخول: ${escapeHtml(currentCard.firstReceiptDate || "-")}</span>
-                    <span class="pfs-pos-badge">آخر دخول: ${escapeHtml(currentCard.lastReceiptDate || "-")}</span>
+                    <span class="pfs-pos-badge ok">🧾 توريد/شراء (+): ${purchInDisp}</span>
+                    ${transInDisp > 0 ? `<span class="pfs-pos-badge" style="border-color:#38bdf8;color:#7dd3fc;">📦 تحويل وارد (+): ${transInDisp}</span>` : ""}
+                    <span class="pfs-pos-badge warn">🛒 مبيعات (-): ${salesOutDisp}</span>
+                    ${transOutDisp > 0 ? `<span class="pfs-pos-badge" style="border-color:#a855f7;background:rgba(139,92,246,0.2);color:#e9d5ff;">🚚 تحويل صادر لمخزن (-): ${transOutDisp}</span>` : ""}
+                    <span class="pfs-pos-badge">أول توريد: ${escapeHtml(currentCard.firstReceiptDate || "-")}</span>
+                    <span class="pfs-pos-badge">آخر توريد: ${escapeHtml(currentCard.lastReceiptDate || "-")}</span>
                     <span class="pfs-pos-badge">أعلى سحب بيوم: ${currentCard.maxSingleDayOut} (${escapeHtml(currentCard.maxSingleDayDate || "-")})</span>
                 </div>
             `;
             tblWrap.style.display = "block";
             expBtn.disabled = currentCard.entries.length === 0;
-            tbody.innerHTML = currentCard.entries.slice(0, 200).map(e => `
-                <tr>
+            tbody.innerHTML = currentCard.entries.slice(0, 200).map(e => {
+                const isTransferOut = e.kind === "transfer_out";
+                const isTransferIn = e.kind === "transfer_in";
+                const rowBg = isTransferOut
+                    ? "background:rgba(139,92,246,0.16);border-inline-start:3px solid #a855f7;"
+                    : isTransferIn
+                    ? "background:rgba(14,165,233,0.14);border-inline-start:3px solid #38bdf8;"
+                    : "";
+                const badgeColor = isTransferOut
+                    ? "color:#e9d5ff;font-weight:800;"
+                    : isTransferIn
+                    ? "color:#7dd3fc;font-weight:800;"
+                    : e.kind === "sale_out"
+                    ? "color:#fcd34d;font-weight:700;"
+                    : e.kind === "purchase_in"
+                    ? "color:#6ee7b7;font-weight:700;"
+                    : "color:#cbd5e1;";
+                const outColor = isTransferOut ? "#c084fc" : "#fbbf24";
+                const inColor = isTransferIn ? "#38bdf8" : "#34d399";
+                return `
+                <tr style="${rowBg}">
                     <td style="direction:ltr;">${escapeHtml(e.dateTime || e.date)}</td>
-                    <td>${escapeHtml(e.kindLabel)}</td>
+                    <td style="${badgeColor}">${isTransferOut ? "🚚 " : isTransferIn ? "📦 " : e.kind === "sale_out" ? "🛒 " : e.kind === "purchase_in" ? "🧾 " : ""}${escapeHtml(e.kindLabel)}</td>
                     <td>${escapeHtml(e.reference || "-")}</td>
                     <td>${escapeHtml(e.counterparty || "-")}</td>
-                    <td style="color:#34d399;font-weight:700;">${e.qtyIn > 0 ? `+${e.qtyIn}` : "-"}</td>
-                    <td style="color:#fbbf24;font-weight:700;">${e.qtyOut > 0 ? `-${e.qtyOut}` : "-"}</td>
+                    <td style="color:${inColor};font-weight:700;">${e.qtyIn > 0 ? `+${e.qtyIn}` : "-"}</td>
+                    <td style="color:${outColor};font-weight:700;">${e.qtyOut > 0 ? `-${e.qtyOut}` : "-"}</td>
                     <td><strong>${e.balanceAfter}</strong></td>
                 </tr>
-            `).join("");
+                `;
+            }).join("");
         }
 
         overlay.querySelector("#pfsRunSyncBtn").addEventListener("click", async () => {
