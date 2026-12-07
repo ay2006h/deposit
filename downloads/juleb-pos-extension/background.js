@@ -6,8 +6,45 @@ const DEFAULT_SETTINGS = {
     dataSoluAppUrl: "https://data.ahesolu.com",
     autoPromptOpen: true,
     autoPromptClose: true,
-    posLockMode: "daily"
+    posLockMode: "daily",
+    extensionEnabled: true,
+    barcodeArabicFix: true,
+    themeMode: "system"
 };
+
+function updateExtensionActionBadge(enabled) {
+    try {
+        if (!chrome.action || !chrome.action.setBadgeText) return;
+        if (enabled === false) {
+            chrome.action.setBadgeText({ text: "OFF" });
+            chrome.action.setBadgeBackgroundColor({ color: "#ef4444" });
+        } else {
+            chrome.action.setBadgeText({ text: "" });
+        }
+    } catch (_) {}
+}
+
+async function broadcastSettingsUpdate(settings) {
+    try {
+        const tabs = await chrome.tabs.query({
+            url: [
+                "https://*.juleb.com/*",
+                "https://label.ahesolu.com/*",
+                "https://data.ahesolu.com/*",
+                "http://localhost/*",
+                "http://127.0.0.1/*"
+            ]
+        });
+        for (const t of tabs || []) {
+            if (!t || !t.id) continue;
+            try {
+                chrome.tabs.sendMessage(t.id, { type: "PFS_SETTINGS_UPDATED", settings }, () => {
+                    void chrome.runtime.lastError;
+                });
+            } catch (_) {}
+        }
+    } catch (_) {}
+}
 
 async function getSettings() {
     const data = await chrome.storage.local.get(["pfsSettings"]);
@@ -19,10 +56,16 @@ async function saveSettings(partial) {
     const lockMode = ["daily", "shift", "unlimited"].includes(partial.posLockMode)
         ? partial.posLockMode
         : (["daily", "shift", "unlimited"].includes(current.posLockMode) ? current.posLockMode : "daily");
+    const themeMode = ["dark", "light", "system"].includes(partial.themeMode)
+        ? partial.themeMode
+        : (["dark", "light", "system"].includes(current.themeMode) ? current.themeMode : "system");
     const next = {
         ...current,
         ...partial,
         posLockMode: lockMode,
+        themeMode,
+        extensionEnabled: partial.extensionEnabled !== undefined ? Boolean(partial.extensionEnabled) : current.extensionEnabled !== false,
+        barcodeArabicFix: partial.barcodeArabicFix !== undefined ? Boolean(partial.barcodeArabicFix) : current.barcodeArabicFix !== false,
         autoPromptOpen: partial.autoPromptOpen !== undefined ? Boolean(partial.autoPromptOpen) : current.autoPromptOpen !== false,
         autoPromptClose: partial.autoPromptClose !== undefined ? Boolean(partial.autoPromptClose) : current.autoPromptClose !== false,
         serverUrl: (partial.serverUrl || current.serverUrl || DEFAULT_SETTINGS.serverUrl).trim().replace(/\/+$/, ""),
@@ -32,6 +75,8 @@ async function saveSettings(partial) {
         dataSoluAppUrl: (partial.dataSoluAppUrl || current.dataSoluAppUrl || DEFAULT_SETTINGS.dataSoluAppUrl).trim()
     };
     await chrome.storage.local.set({ pfsSettings: next });
+    updateExtensionActionBadge(next.extensionEnabled);
+    await broadcastSettingsUpdate(next);
 
     if (partial.posLockMode !== undefined) {
         try {
@@ -1357,3 +1402,15 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     });
     return true;
 });
+
+getSettings().then(s => updateExtensionActionBadge(s.extensionEnabled)).catch(() => {});
+if (chrome.runtime && chrome.runtime.onStartup) {
+    chrome.runtime.onStartup.addListener(() => {
+        getSettings().then(s => updateExtensionActionBadge(s.extensionEnabled)).catch(() => {});
+    });
+}
+if (chrome.runtime && chrome.runtime.onInstalled) {
+    chrome.runtime.onInstalled.addListener(() => {
+        getSettings().then(s => updateExtensionActionBadge(s.extensionEnabled)).catch(() => {});
+    });
+}

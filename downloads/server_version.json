@@ -2,10 +2,10 @@
   "serverId": "pharmacy-unified-server",
   "latestVersion": "3.4.0",
   "minVersion": "3.4.0",
-  "latestExtensionVersion": "2.4.3",
+  "latestExtensionVersion": "2.5.0",
   "releasedAt": "2026-12-06",
   "downloadUrl": "https://deposit-rust-three.vercel.app/downloads/Pharmacy_Local_Server.bat",
   "mirrorDownloadUrl": "https://data.ahesolu.com/downloads/Pharmacy_Local_Server.bat",
   "extensionDownloadUrl": "https://deposit-rust-three.vercel.app/downloads/Juleb_POS_Extension.zip",
-  "changelog": "السيرفر الموحّد (8080 + 9123) + إصلاح سحب تواريخ التوريد في المخزون والرواكد + فصل وتمييز حركات التحويل لمخزن عن المبيعات مع إضافة جوليب v2.4.3"
+  "changelog": "إضافة جوليب v2.5.0: تصحيح لغة الباركود تلقائياً (عربي ← إنجليزي)، زر تشغيل/إيقاف الإضافة، والتبديل بين الوضع الداكن والفاتح وحسب النظام + السيرفر الموحّد v3.4.0"
 }

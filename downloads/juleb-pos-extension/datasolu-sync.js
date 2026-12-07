@@ -41,13 +41,25 @@
         let response = { ok: false, error: "Unknown request" };
         try {
             if (type === "DATASOLU_EXT_PING") {
-                response = { ok: true, version: EXT_VERSION };
+                const stRes = await sendBg("GET_SETTINGS", {});
+                const enabled = !(stRes && stRes.ok && stRes.settings && stRes.settings.extensionEnabled === false);
+                response = { ok: true, version: EXT_VERSION, enabled };
             } else if (type === "DATASOLU_GET_SNAPSHOT") {
                 response = await sendBg("GET_ANALYTICS_SNAPSHOT", payload || {});
             } else if (type === "DATASOLU_SYNC_NOW") {
-                response = await sendBg("REQUEST_JULEB_ANALYTICS_SYNC", payload || {});
+                const stRes = await sendBg("GET_SETTINGS", {});
+                if (stRes && stRes.ok && stRes.settings && stRes.settings.extensionEnabled === false) {
+                    response = { ok: false, paused: true, error: "الإضافة متوقفة مؤقتاً — فعّلها من أيقونة الإضافة في المتصفح." };
+                } else {
+                    response = await sendBg("REQUEST_JULEB_ANALYTICS_SYNC", payload || {});
+                }
             } else if (type === "DATASOLU_GET_ITEM_CARD") {
-                response = await sendBg("REQUEST_JULEB_ITEM_CARD", payload || {});
+                const stRes = await sendBg("GET_SETTINGS", {});
+                if (stRes && stRes.ok && stRes.settings && stRes.settings.extensionEnabled === false) {
+                    response = { ok: false, paused: true, error: "الإضافة متوقفة مؤقتاً — فعّلها من أيقونة الإضافة في المتصفح." };
+                } else {
+                    response = await sendBg("REQUEST_JULEB_ITEM_CARD", payload || {});
+                }
             } else if (type === "DATASOLU_CHECK_UPDATE") {
                 response = await sendBg("CHECK_SERVER_UPDATE", payload || {});
             } else if (type === "DATASOLU_GET_SETTINGS") {

@@ -5,6 +5,22 @@
     let isPulling = false;
     let updateBannerShown = false;
     let updateDismissed = false;
+    let extensionEnabled = true;
+
+    try {
+        chrome.storage.local.get(["pfsSettings"], (d) => {
+            extensionEnabled = !((d && d.pfsSettings && d.pfsSettings.extensionEnabled) === false);
+        });
+        chrome.storage.onChanged.addListener((changes, areaName) => {
+            if (areaName !== "local" || !changes.pfsSettings) return;
+            const st = changes.pfsSettings.newValue || {};
+            extensionEnabled = st.extensionEnabled !== false;
+            if (!extensionEnabled) {
+                const existing = document.getElementById("pfs-label-update-banner");
+                if (existing) existing.remove();
+            }
+        });
+    } catch (_) {}
 
     function safeJsonParse(raw, fallback) {
         try {
@@ -83,7 +99,7 @@
     }
 
     async function pushLabelSnapshotNow() {
-        if (isPulling || isNativeSyncActive()) return;
+        if (!extensionEnabled || isPulling || isNativeSyncActive()) return;
         const snapshot = readLocalLabelSnapshot();
         const res = await sendBg("SYNC_LABEL_DATA", snapshot);
         if (res && res.ok && res.data) {
@@ -100,7 +116,7 @@
     }
 
     async function checkUnifiedServerUpdate(force = false) {
-        if (isNativeSyncActive()) {
+        if (!extensionEnabled || isNativeSyncActive()) {
             const existing = document.getElementById("pfs-label-update-banner");
             if (existing) existing.remove();
             return;

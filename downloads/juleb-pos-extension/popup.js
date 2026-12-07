@@ -6,6 +6,39 @@ function sendBg(type, payload = {}) {
     });
 }
 
+function resolveTheme(mode) {
+    if (mode === "light" || mode === "dark") return mode;
+    try {
+        if (window.matchMedia && window.matchMedia("(prefers-color-scheme: light)").matches) {
+            return "light";
+        }
+    } catch (_) {}
+    return "dark";
+}
+
+function applyPopupTheme(mode) {
+    const cleanMode = ["dark", "light", "system"].includes(mode) ? mode : "system";
+    document.body.dataset.pfsTheme = resolveTheme(cleanMode);
+    document.querySelectorAll(".theme-opt-btn").forEach((btn) => {
+        btn.classList.toggle("active", btn.getAttribute("data-theme") === cleanMode);
+    });
+}
+
+function applyPowerState(enabled) {
+    const isEnabled = enabled !== false;
+    const powerBar = document.getElementById("extPowerBar");
+    const powerLabel = document.getElementById("extPowerLabel");
+    const powerBtn = document.getElementById("btnToggleExtensionPower");
+    const pausedNotice = document.getElementById("pausedNoticeBox");
+    const actionsWrap = document.getElementById("popupActionsWrap");
+
+    if (powerBar) powerBar.classList.toggle("paused", !isEnabled);
+    if (powerLabel) powerLabel.textContent = isEnabled ? "الإضافة مفعّلة وتعمل" : "الإضافة متوقفة مؤقتاً";
+    if (powerBtn) powerBtn.textContent = isEnabled ? "⏸️ إيقاف مؤقت" : "▶️ تشغيل الإضافة";
+    if (pausedNotice) pausedNotice.style.display = isEnabled ? "none" : "block";
+    if (actionsWrap) actionsWrap.classList.toggle("paused-actions-dim", !isEnabled);
+}
+
 async function initPopup() {
     const statusBadge = document.getElementById("serverStatusBadge");
     const printerBadge = document.getElementById("printerStatusBadge");
@@ -20,6 +53,7 @@ async function initPopup() {
     const dataSoluUrlInput = document.getElementById("dataSoluAppUrlInput");
     const autoOpenChk = document.getElementById("autoPromptOpenChk");
     const autoCloseChk = document.getElementById("autoPromptCloseChk");
+    const barcodeFixChk = document.getElementById("barcodeArabicFixChk");
     const lockModeSelect = document.getElementById("posLockModeSelect");
     const saveMsg = document.getElementById("saveMsg");
 
@@ -31,6 +65,9 @@ async function initPopup() {
         sendBg("GET_ANALYTICS_SNAPSHOT", { metaOnly: true })
     ]);
 
+    let currentExtensionEnabled = true;
+    let currentThemeMode = "system";
+
     if (settingsRes.ok && settingsRes.settings) {
         serverUrlInput.value = settingsRes.settings.serverUrl;
         printServerUrlInput.value = settingsRes.settings.printServerUrl || "http://127.0.0.1:9123";
@@ -39,7 +76,21 @@ async function initPopup() {
         if (dataSoluUrlInput) dataSoluUrlInput.value = settingsRes.settings.dataSoluAppUrl || "https://data.ahesolu.com";
         autoOpenChk.checked = settingsRes.settings.autoPromptOpen !== false;
         if (autoCloseChk) autoCloseChk.checked = settingsRes.settings.autoPromptClose !== false;
+        if (barcodeFixChk) barcodeFixChk.checked = settingsRes.settings.barcodeArabicFix !== false;
+        currentExtensionEnabled = settingsRes.settings.extensionEnabled !== false;
+        currentThemeMode = settingsRes.settings.themeMode || "system";
     }
+
+    applyPopupTheme(currentThemeMode);
+    applyPowerState(currentExtensionEnabled);
+
+    try {
+        const mq = window.matchMedia && window.matchMedia("(prefers-color-scheme: light)");
+        if (mq && mq.addEventListener) {
+            mq.addEventListener("change", () => applyPopupTheme(currentThemeMode));
+        }
+    } catch (_) {}
+
     if (lockModeSelect) {
         const activeLockMode = (ctxRes && ctxRes.posLockMode) || (settingsRes.ok && settingsRes.settings && settingsRes.settings.posLockMode) || "daily";
         lockModeSelect.value = ["daily", "shift", "unlimited"].includes(activeLockMode) ? activeLockMode : "daily";
@@ -95,7 +146,47 @@ async function initPopup() {
     }
     sessionCard.innerHTML = infoHtml;
 
+    document.getElementById("btnToggleExtensionPower").addEventListener("click", async () => {
+        currentExtensionEnabled = !currentExtensionEnabled;
+        applyPowerState(currentExtensionEnabled);
+        await sendBg("SAVE_SETTINGS", { extensionEnabled: currentExtensionEnabled });
+        saveMsg.style.color = currentExtensionEnabled ? "#10b981" : "#f59e0b";
+        saveMsg.textContent = currentExtensionEnabled ? "▶️ تم تشغيل الإضافة وتفعيلها." : "⏸️ تم إيقاف الإضافة مؤقتاً.";
+    });
+
+    document.querySelectorAll(".theme-opt-btn").forEach((btn) => {
+        btn.addEventListener("click", async () => {
+            const nextTheme = btn.getAttribute("data-theme") || "system";
+            currentThemeMode = nextTheme;
+            applyPopupTheme(nextTheme);
+            await sendBg("SAVE_SETTINGS", { themeMode: nextTheme });
+            saveMsg.style.color = "#10b981";
+            saveMsg.textContent =
+                nextTheme === "light"
+                    ? "☀️ تم التبديل للوضع الفاتح."
+                    : nextTheme === "dark"
+                    ? "🌙 تم التبديل للوضع الداكن."
+                    : "💻 تم ربط المظهر بإعداد النظام.";
+        });
+    });
+
+    if (barcodeFixChk) {
+        barcodeFixChk.addEventListener("change", async () => {
+            const enabled = Boolean(barcodeFixChk.checked);
+            await sendBg("SAVE_SETTINGS", { barcodeArabicFix: enabled });
+            saveMsg.style.color = "#10b981";
+            saveMsg.textContent = enabled
+                ? "🔤 تم تفعيل التصحيح التلقائي للباركود عند الكتابة بالعربية."
+                : "تم إيقاف التصحيح التلقائي للباركود.";
+        });
+    }
+
     const sendToActiveTab = async (type) => {
+        if (!currentExtensionEnabled) {
+            saveMsg.style.color = "#ef4444";
+            saveMsg.textContent = "الإضافة متوقفة مؤقتاً — اضغط «تشغيل الإضافة» أولاً.";
+            return;
+        }
         const tabs = await chrome.tabs.query({ active: true, currentWindow: true });
         const tab = tabs && tabs[0];
         if (!tab || !tab.url || !/juleb\.com/i.test(tab.url)) {
@@ -137,10 +228,13 @@ async function initPopup() {
             dataSoluAppUrl: dataSoluUrlInput ? dataSoluUrlInput.value : "https://data.ahesolu.com",
             autoPromptOpen: autoOpenChk.checked,
             autoPromptClose: autoCloseChk ? autoCloseChk.checked : true,
+            barcodeArabicFix: barcodeFixChk ? barcodeFixChk.checked : true,
+            themeMode: currentThemeMode,
+            extensionEnabled: currentExtensionEnabled,
             posLockMode: lockModeSelect ? lockModeSelect.value : "daily"
         });
         if (res.ok) {
-            saveMsg.style.color = "#34d399";
+            saveMsg.style.color = "#10b981";
             saveMsg.textContent = "تم حفظ الإعدادات.";
             const ping = await sendBg("PING_SERVER");
             statusBadge.className = ping.ok ? "badge ok" : "badge err";

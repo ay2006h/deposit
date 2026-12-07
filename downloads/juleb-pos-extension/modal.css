@@ -894,3 +894,217 @@
     line-height: 1.7;
     color: #e2e8f0;
 }
+
+/* Light Theme Support (dark / light / system) */
+#pfs-pos-overlay[data-pfs-theme="light"] {
+    background: rgba(15, 23, 42, 0.42);
+    color: #0f172a;
+}
+
+#pfs-pos-overlay[data-pfs-theme="light"] .pfs-pos-card {
+    background: #ffffff;
+    border-color: #cbd5e1;
+    color: #0f172a;
+    box-shadow: 0 24px 55px rgba(15, 23, 42, 0.22);
+}
+
+#pfs-pos-overlay[data-pfs-theme="light"] .pfs-pos-header {
+    border-bottom-color: #e2e8f0;
+}
+
+#pfs-pos-overlay[data-pfs-theme="light"] .pfs-pos-title {
+    color: #059669;
+}
+
+#pfs-pos-overlay[data-pfs-theme="light"] .pfs-pos-subtitle,
+#pfs-pos-overlay[data-pfs-theme="light"] .pfs-pos-stat-label,
+#pfs-pos-overlay[data-pfs-theme="light"] .pfs-item-sub,
+#pfs-pos-overlay[data-pfs-theme="light"] .pfs-kpi-label,
+#pfs-pos-overlay[data-pfs-theme="light"] .pfs-kpi-sub,
+#pfs-pos-overlay[data-pfs-theme="light"] .pfs-session-sub {
+    color: #475569;
+}
+
+#pfs-pos-overlay[data-pfs-theme="light"] .pfs-pos-close-x {
+    background: #f1f5f9;
+    border-color: #cbd5e1;
+    color: #334155;
+}
+
+#pfs-pos-overlay[data-pfs-theme="light"] .pfs-pos-badge {
+    background: #f1f5f9;
+    border-color: #cbd5e1;
+    color: #1e293b;
+}
+
+#pfs-pos-overlay[data-pfs-theme="light"] .pfs-pos-badge.ok {
+    background: rgba(16, 185, 129, 0.14);
+    border-color: rgba(16, 185, 129, 0.45);
+    color: #047857;
+}
+
+#pfs-pos-overlay[data-pfs-theme="light"] .pfs-pos-badge.warn {
+    background: rgba(245, 158, 11, 0.16);
+    border-color: rgba(245, 158, 11, 0.45);
+    color: #b45309;
+}
+
+#pfs-pos-overlay[data-pfs-theme="light"] .pfs-pos-badge.err {
+    background: rgba(239, 68, 68, 0.14);
+    border-color: rgba(239, 68, 68, 0.45);
+    color: #b91c1c;
+}
+
+#pfs-pos-overlay[data-pfs-theme="light"] .pfs-pos-stat,
+#pfs-pos-overlay[data-pfs-theme="light"] .pfs-pos-denom-box,
+#pfs-pos-overlay[data-pfs-theme="light"] .pfs-pos-denom-row,
+#pfs-pos-overlay[data-pfs-theme="light"] .pfs-pos-preview-box,
+#pfs-pos-overlay[data-pfs-theme="light"] .pfs-pos-baseline-box,
+#pfs-pos-overlay[data-pfs-theme="light"] .pfs-item-row,
+#pfs-pos-overlay[data-pfs-theme="light"] .pfs-dosage-panel,
+#pfs-pos-overlay[data-pfs-theme="light"] .pfs-kpi-card,
+#pfs-pos-overlay[data-pfs-theme="light"] .pfs-sessions-box,
+#pfs-pos-overlay[data-pfs-theme="light"] .pfs-session-item,
+#pfs-pos-overlay[data-pfs-theme="light"] .pfs-lock-notice-box {
+    background: #f8fafc;
+    border-color: #cbd5e1;
+    color: #0f172a;
+}
+
+#pfs-pos-overlay[data-pfs-theme="light"] .pfs-pos-stat-val,
+#pfs-pos-overlay[data-pfs-theme="light"] .pfs-pos-denom-title,
+#pfs-pos-overlay[data-pfs-theme="light"] .pfs-pos-denom-sub,
+#pfs-pos-overlay[data-pfs-theme="light"] .pfs-item-name,
+#pfs-pos-overlay[data-pfs-theme="light"] .pfs-kpi-val,
+#pfs-pos-overlay[data-pfs-theme="light"] .pfs-session-title,
+#pfs-pos-overlay[data-pfs-theme="light"] .pfs-pos-field label,
+#pfs-pos-overlay[data-pfs-theme="light"] .pfs-pos-baseline-box label,
+#pfs-pos-overlay[data-pfs-theme="light"] .pfs-warn-chk {
+    color: #0f172a;
+}
+
+#pfs-pos-overlay[data-pfs-theme="light"] .pfs-pos-input,
+#pfs-pos-overlay[data-pfs-theme="light"] .pfs-select,
+#pfs-pos-overlay[data-pfs-theme="light"] .pfs-pos-denom-input {
+    background: #ffffff;
+    border-color: #94a3b8;
+    color: #0f172a;
+}
+
+#pfs-pos-overlay[data-pfs-theme="light"] .pfs-pos-denom-label,
+#pfs-pos-overlay[data-pfs-theme="light"] .pfs-sessions-head {
+    color: #0284c7;
+}
+
+#pfs-pos-overlay[data-pfs-theme="light"] .pfs-pos-total-num,
+#pfs-pos-overlay[data-pfs-theme="light"] .pfs-item-inst,
+#pfs-pos-overlay[data-pfs-theme="light"] .pfs-session-amt {
+    color: #059669;
+}
+
+#pfs-pos-overlay[data-pfs-theme="light"] .pfs-pos-btn-secondary,
+#pfs-pos-overlay[data-pfs-theme="light"] .pfs-pos-btn-mini,
+#pfs-pos-overlay[data-pfs-theme="light"] .pfs-picto-btn,
+#pfs-pos-overlay[data-pfs-theme="light"] .pfs-tab-btn {
+    background: #e2e8f0;
+    border-color: #cbd5e1;
+    color: #0f172a;
+}
+
+#pfs-pos-overlay[data-pfs-theme="light"] .pfs-tab-btn.active,
+#pfs-pos-overlay[data-pfs-theme="light"] .pfs-picto-btn.active {
+    background: rgba(16, 185, 129, 0.18);
+    border-color: #10b981;
+    color: #047857;
+}
+
+#pfs-pos-overlay[data-pfs-theme="light"] .pfs-pos-btn-warn {
+    background: rgba(245, 158, 11, 0.16);
+    color: #b45309;
+}
+
+#pfs-pos-overlay[data-pfs-theme="light"] .pfs-pos-error-box {
+    background: rgba(239, 68, 68, 0.1);
+    color: #b91c1c;
+}
+
+#pfs-pos-overlay[data-pfs-theme="light"] .pfs-table-preview {
+    border-color: #cbd5e1;
+    background: #ffffff;
+}
+
+#pfs-pos-overlay[data-pfs-theme="light"] .pfs-table-preview th {
+    background: #f1f5f9;
+    color: #0284c7;
+}
+
+#pfs-pos-overlay[data-pfs-theme="light"] .pfs-table-preview td {
+    color: #0f172a;
+    border-bottom-color: #e2e8f0;
+}
+
+#pfs-pos-overlay[data-pfs-theme="light"] .pfs-progress-wrap,
+#pfs-pos-overlay[data-pfs-theme="light"] .pfs-mini-bar-track {
+    background: #e2e8f0;
+}
+
+#pfs-pos-toolbar[data-pfs-theme="light"] {
+    background: rgba(255, 255, 255, 0.96);
+    border-color: rgba(5, 150, 105, 0.5);
+    color: #0f172a;
+    box-shadow: 0 10px 28px rgba(15, 23, 42, 0.16);
+}
+
+#pfs-pos-toolbar[data-pfs-theme="light"] .pfs-drag-handle {
+    color: #475569;
+}
+
+#pfs-pos-toolbar[data-pfs-theme="light"] .pfs-pos-btn-mini {
+    background: #f1f5f9;
+    border-color: #cbd5e1;
+    color: #0f172a;
+}
+
+#pfs-pos-toolbar[data-pfs-theme="light"] .pfs-pos-btn-mini.active {
+    background: rgba(16, 185, 129, 0.16);
+    border-color: #10b981;
+    color: #047857;
+}
+
+#pfs-pos-toolbar[data-pfs-theme="light"] .pfs-pos-btn-mini.accent {
+    background: rgba(2, 132, 199, 0.12);
+    border-color: rgba(2, 132, 199, 0.45);
+    color: #0369a1;
+}
+
+#pfs-pos-toolbar[data-pfs-theme="light"] .pfs-pos-btn-mini.warn {
+    background: rgba(245, 158, 11, 0.18);
+    border-color: rgba(245, 158, 11, 0.55);
+    color: #b45309;
+}
+
+#pfs-pos-restore-tab[data-pfs-theme="light"] {
+    background: rgba(255, 255, 255, 0.96);
+    border-color: #10b981;
+    color: #047857;
+    box-shadow: 0 8px 22px rgba(15, 23, 42, 0.16);
+}
+
+#pfs-pos-toast[data-pfs-theme="light"] {
+    background: #ffffff;
+    color: #0f172a;
+    box-shadow: 0 12px 30px rgba(15, 23, 42, 0.2);
+}
+
+#pfs-scan-banner[data-pfs-theme="light"] {
+    background: rgba(255, 255, 255, 0.97);
+    color: #0f172a;
+    border-color: #0284c7;
+    box-shadow: 0 14px 32px rgba(15, 23, 42, 0.18);
+}
+
+#pfs-scan-banner[data-pfs-theme="light"] .pfs-pos-btn-mini {
+    background: #f1f5f9;
+    border-color: #cbd5e1;
+    color: #0f172a;
+}
