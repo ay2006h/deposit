@@ -1,29 +1,26 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
   <defs>
     <linearGradient id="bgGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#059669" />
-      <stop offset="50%" stop-color="#10b981" />
+      <stop offset="0%" stop-color="#047857" />
+      <stop offset="55%" stop-color="#059669" />
       <stop offset="100%" stop-color="#0d9488" />
     </linearGradient>
-    <linearGradient id="coinGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+    <linearGradient id="goldGrad" x1="0%" y1="0%" x2="100%" y2="100%">
       <stop offset="0%" stop-color="#fde68a" />
       <stop offset="100%" stop-color="#f59e0b" />
     </linearGradient>
-    <filter id="shadow" x="-10%" y="-10%" width="120%" height="120%">
-      <feDropShadow dx="0" dy="2" stdDeviation="2" flood-color="#022c22" flood-opacity="0.35" />
-    </filter>
   </defs>
-  <!-- Rounded App Icon Base -->
   <rect x="2" y="2" width="60" height="60" rx="15" fill="url(#bgGrad)" stroke="#34d399" stroke-width="1.5" />
-  <!-- Subtle Inner Highlight -->
   <rect x="5" y="5" width="54" height="54" rx="12" fill="none" stroke="#ffffff" stroke-opacity="0.18" stroke-width="1" />
-  <!-- Pharmacy Medical Cross -->
-  <g filter="url(#shadow)">
-    <path d="M25 13 H39 A3 3 0 0 1 42 16 V25 H51 A3 3 0 0 1 54 28 V38 A3 3 0 0 1 51 41 H42 V50 A3 3 0 0 1 39 53 H25 A3 3 0 0 1 22 50 V41 H13 A3 3 0 0 1 10 38 V28 A3 3 0 0 1 13 25 H22 V16 A3 3 0 0 1 25 13 Z" fill="#ffffff" />
+  <!-- Tilted Two-Tone Medicine Capsule -->
+  <g transform="translate(23 26) rotate(-38)">
+    <rect x="-7.5" y="-15" width="15" height="30" rx="7.5" fill="#ffffff" />
+    <path d="M-7.5 0 H7.5 V7.5 A7.5 7.5 0 0 1 -7.5 7.5 Z" fill="url(#goldGrad)" />
+    <line x1="-7.5" y1="0" x2="7.5" y2="0" stroke="#047857" stroke-width="1.5" />
+    <rect x="-4" y="-11" width="2.5" height="7" rx="1.25" fill="#a7f3d0" opacity="0.7" />
   </g>
-  <!-- Financial Coin Badge at Bottom-Right -->
-  <g filter="url(#shadow)">
-    <circle cx="46" cy="46" r="13" fill="url(#coinGrad)" stroke="#ffffff" stroke-width="2.5" />
-    <path d="M46 39 V53 M42.5 43.5 C42.5 41.8 44 41 46 41 C48 41 49.5 41.8 49.5 43.3 C49.5 44.8 48 45.4 46 46 C44 46.6 42.5 47.2 42.5 48.8 C42.5 50.3 44 51.2 46 51.2 C48 51.2 49.5 50.3 49.5 48.7" fill="none" stroke="#78350f" stroke-width="2.2" stroke-linecap="round" />
-  </g>
+  <!-- Ascending Financial Ledger Bars -->
+  <rect x="33" y="38" width="6" height="14" rx="2.5" fill="#a7f3d0" />
+  <rect x="41" y="30" width="6" height="22" rx="2.5" fill="#ffffff" />
+  <rect x="49" y="21" width="6" height="31" rx="2.5" fill="url(#goldGrad)" />
 </svg>

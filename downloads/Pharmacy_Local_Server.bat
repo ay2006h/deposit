@@ -625,14 +625,58 @@ if (-not $listenerSync -and -not $listenerPrint) {
     exit
 }
 
-# Create System Tray Icon (NotifyIcon)
-$bmpIcon = New-Object System.Drawing.Bitmap(16, 16)
+# Create System Tray Icon (NotifyIcon) - Dedicated Unified Server Hub (no plus sign)
+function New-ServerTrayPath([float]$x, [float]$y, [float]$w, [float]$h, [float]$r) {
+    $p = New-Object System.Drawing.Drawing2D.GraphicsPath
+    $d = $r * 2
+    if ($d -gt $w) { $d = $w }
+    if ($d -gt $h) { $d = $h }
+    $p.AddArc($x, $y, $d, $d, 180, 90)
+    $p.AddArc($x + $w - $d, $y, $d, $d, 270, 90)
+    $p.AddArc($x + $w - $d, $y + $h - $d, $d, $d, 0, 90)
+    $p.AddArc($x, $y + $h - $d, $d, $d, 90, 90)
+    $p.CloseFigure()
+    return $p
+}
+
+$bmpIcon = New-Object System.Drawing.Bitmap(32, 32, [System.Drawing.Imaging.PixelFormat]::Format32bppArgb)
 $gIcon = [System.Drawing.Graphics]::FromImage($bmpIcon)
+$gIcon.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
+$gIcon.PixelOffsetMode = [System.Drawing.Drawing2D.PixelOffsetMode]::HighQuality
 $gIcon.Clear([System.Drawing.Color]::Transparent)
-$brushBg = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(16, 185, 129))
-$gIcon.FillRectangle($brushBg, 1, 1, 14, 14)
-$gIcon.FillRectangle([System.Drawing.Brushes]::White, 6, 3, 4, 10)
-$gIcon.FillRectangle([System.Drawing.Brushes]::White, 3, 6, 10, 4)
+
+$srvBgPath = New-ServerTrayPath 1 1 30 30 7
+$srvBgBrush = New-Object System.Drawing.Drawing2D.LinearGradientBrush(
+    [System.Drawing.PointF]::new(0, 0),
+    [System.Drawing.PointF]::new(32, 32),
+    [System.Drawing.Color]::FromArgb(15, 23, 42),
+    [System.Drawing.Color]::FromArgb(29, 78, 216)
+)
+$gIcon.FillPath($srvBgBrush, $srvBgPath)
+$srvRimPen = New-Object System.Drawing.Pen([System.Drawing.Color]::FromArgb(56, 189, 248), 1.6)
+$gIcon.DrawPath($srvRimPen, $srvBgPath)
+
+# Left dual-port link bar (cyan)
+$linkBrush = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(56, 189, 248))
+$linkPath = New-ServerTrayPath 4.5 9.5 2.4 13 1.2
+$gIcon.FillPath($linkBrush, $linkPath)
+
+# Top blade (Sync 8080) + Emerald LED
+$bladeBrush = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(241, 245, 249))
+$topBladePath = New-ServerTrayPath 8.5 7 18.5 7.5 2.2
+$gIcon.FillPath($bladeBrush, $topBladePath)
+$ledGreen = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(16, 185, 129))
+$gIcon.FillEllipse($ledGreen, 10.5, 9.2, 3.2, 3.2)
+$slotBrush = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(140, 30, 58, 138))
+$gIcon.FillRectangle($slotBrush, 15.5, 10.0, 9.0, 1.8)
+
+# Bottom blade (Print 9123) + Amber LED
+$botBladePath = New-ServerTrayPath 8.5 17.5 18.5 7.5 2.2
+$gIcon.FillPath($bladeBrush, $botBladePath)
+$ledAmber = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(245, 158, 11))
+$gIcon.FillEllipse($ledAmber, 10.5, 19.7, 3.2, 3.2)
+$gIcon.FillRectangle($slotBrush, 15.5, 20.5, 9.0, 1.8)
+
 $gIcon.Dispose()
 
 $trayIcon = New-Object System.Windows.Forms.NotifyIcon
@@ -1154,7 +1198,9 @@ function Handle-SyncHttp($ctx) {
             return
         }
 
-        $htmlStatus = "<!DOCTYPE html><html lang='en'><head><meta charset='UTF-8'><title>Pharmacy Unified Server</title><style>body{font-family:Segoe UI,Tahoma,sans-serif;background:#0f172a;color:#f8fafc;display:flex;align-items:center;justify-content:center;height:100vh;margin:0} .box{background:#1e293b;border:2px solid #10b981;border-radius:16px;padding:32px;max-width:560px;text-align:center;box-shadow:0 20px 40px rgba(0,0,0,.4)} h2{color:#34d399;margin-top:0} code{background:#0f172a;padding:4px 8px;border-radius:6px;color:#38bdf8}</style></head><body><div class='box'><h2>&#9989; Pharmacy Unified Server is Active</h2><p>Financial &amp; POS Sync: <code>$syncPort</code> | Label Print Service: <code>$printPort</code></p><p>Active Printer: <code>$($script:selectedPrinter)</code></p></div></body></html>"
+        $srvLogoSvg = "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64' width='64' height='64'><defs><linearGradient id='sb' x1='0%' y1='0%' x2='100%' y2='100%'><stop offset='0%' stop-color='#0f172a'/><stop offset='55%' stop-color='#1e3a8a'/><stop offset='100%' stop-color='#0284c7'/></linearGradient></defs><rect x='2' y='2' width='60' height='60' rx='15' fill='url(#sb)' stroke='#38bdf8' stroke-width='2'/><path d='M12 22 C8 26, 8 38, 12 42' fill='none' stroke='#38bdf8' stroke-width='2.8' stroke-linecap='round'/><rect x='15' y='15' width='37' height='13' rx='4.5' fill='#f1f5f9'/><circle cx='22.5' cy='21.5' r='3' fill='#10b981'/><rect x='29' y='19.8' width='17' height='3.4' rx='1.7' fill='#1e3a8a' opacity='0.45'/><rect x='15' y='36' width='37' height='13' rx='4.5' fill='#f1f5f9'/><circle cx='22.5' cy='42.5' r='3' fill='#f59e0b'/><rect x='29' y='40.8' width='17' height='3.4' rx='1.7' fill='#1e3a8a' opacity='0.45'/></svg>"
+        $srvFavB64 = [Convert]::ToBase64String($utf8NoBom.GetBytes($srvLogoSvg))
+        $htmlStatus = "<!DOCTYPE html><html lang='en'><head><meta charset='UTF-8'><title>Pharmacy Unified Server</title><link rel='icon' type='image/svg+xml' href='data:image/svg+xml;base64,$srvFavB64'><style>body{font-family:Segoe UI,Tahoma,sans-serif;background:#0f172a;color:#f8fafc;display:flex;align-items:center;justify-content:center;height:100vh;margin:0} .box{background:#1e293b;border:2px solid #38bdf8;border-radius:16px;padding:32px;max-width:560px;text-align:center;box-shadow:0 20px 40px rgba(0,0,0,.4)} h2{color:#38bdf8;margin:12px 0 8px} code{background:#0f172a;padding:4px 8px;border-radius:6px;color:#38bdf8}</style></head><body><div class='box'><div>$srvLogoSvg</div><h2>Pharmacy Unified Server is Active</h2><p>Financial &amp; POS Sync: <code>$syncPort</code> | Label Print Service: <code>$printPort</code></p><p>Active Printer: <code>$($script:selectedPrinter)</code></p></div></body></html>"
         $htmlBytes = $utf8NoBom.GetBytes($htmlStatus)
         $res.StatusCode = 200
         $res.ContentType = "text/html; charset=utf-8"

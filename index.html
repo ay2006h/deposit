@@ -5,9 +5,9 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>نظام الصيدلية المالي | إدارة الإيداعات والعهدة</title>
     <!-- App Favicon / Browser Tab Icon -->
-    <link rel="icon" type="image/svg+xml" href="favicon.svg" id="appFavicon">
-    <link rel="shortcut icon" href="favicon.svg" type="image/svg+xml">
-    <link rel="apple-touch-icon" href="favicon.svg">
+    <link rel="icon" type="image/svg+xml" href="favicon.svg?v=2" id="appFavicon">
+    <link rel="shortcut icon" href="favicon.svg?v=2" type="image/svg+xml">
+    <link rel="apple-touch-icon" href="favicon.svg?v=2">
     <!-- Google Fonts: Cairo & Tajawal -->
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -23,8 +23,14 @@
         <div class="login-card">
             <div class="login-brand">
                 <div class="login-logo-container">
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
-                        <path d="M19 10.5V19C19 20.1046 18.1046 21 17 21H7C5.89543 21 5 20.1046 5 19V10.5M12 3V21M3 12H21M12 3L9 7M12 3L15 7"/>
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                        <g transform="translate(8.2 10.2) rotate(-38)">
+                            <rect x="-3" y="-6.2" width="6" height="12.4" rx="3"/>
+                            <line x1="-3" y1="0" x2="3" y2="0"/>
+                        </g>
+                        <line x1="13" y1="19" x2="13" y2="14"/>
+                        <line x1="16.8" y1="19" x2="16.8" y2="10.5"/>
+                        <line x1="20.6" y1="19" x2="20.6" y2="6.5"/>
                     </svg>
                 </div>
                 <div>
@@ -65,8 +71,14 @@
                 <div class="pharmacy-brand">
                     <div class="brand-logo-container" id="sidebarLogoContainer">
                         <!-- Fallback SVG Pharmacy Logo -->
-                        <svg class="default-logo" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
-                            <path d="M19 10.5V19C19 20.1046 18.1046 21 17 21H7C5.89543 21 5 20.1046 5 19V10.5M12 3V21M3 12H21M12 3L9 7M12 3L15 7" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+                        <svg class="default-logo" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" xmlns="http://www.w3.org/2000/svg">
+                            <g transform="translate(8.2 10.2) rotate(-38)">
+                                <rect x="-3" y="-6.2" width="6" height="12.4" rx="3"/>
+                                <line x1="-3" y1="0" x2="3" y2="0"/>
+                            </g>
+                            <line x1="13" y1="19" x2="13" y2="14"/>
+                            <line x1="16.8" y1="19" x2="16.8" y2="10.5"/>
+                            <line x1="20.6" y1="19" x2="20.6" y2="6.5"/>
                         </svg>
                     </div>
                     <span class="pharmacy-name" id="sidebarPharmacyName">صيدلية الوفاء</span>
@@ -287,9 +299,10 @@
                     <div class="metric-card card-info-box">
                         <div class="card-glow"></div>
                         <div class="card-header-icon">
-                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                                <path d="M12 22c5.523 0 10-4.477 10-10S17.523 2 12 2 2 6.477 2 12s4.477 10 10 10z" />
-                                <path d="M12 8v8M8 12h8" />
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                                <rect x="2" y="6" width="20" height="14" rx="2" />
+                                <path d="M2 10h20" />
+                                <circle cx="17" cy="15" r="1.5" />
                             </svg>
                         </div>
                         <div class="card-info">
@@ -308,15 +321,15 @@
                             <h3 class="card-title">إجراءات سريعة</h3>
                             <div class="quick-buttons">
                                 <button class="btn btn-primary" onclick="switchTab('cash')">
-                                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14"/></svg>
+                                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="5" width="20" height="14" rx="2"/><circle cx="12" cy="12" r="3"/></svg>
                                     <span>تسوية كاش يومية</span>
                                 </button>
                                 <button class="btn btn-success" onclick="switchTab('deposits')">
-                                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14"/></svg>
+                                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 21h18M19 18v-8M5 18v-8M12 18v-8M12 3L3 8v2h18V8L12 3z"/></svg>
                                     <span>إيداع بنكي جديد</span>
                                 </button>
                                 <button class="btn btn-warning" onclick="switchTab('custody')">
-                                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14"/></svg>
+                                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="13" y2="17"/></svg>
                                     <span>تسجيل مصروف عهدة</span>
                                 </button>
                             </div>
@@ -1142,8 +1155,14 @@
                                     <div class="logo-upload-zone">
                                         <div class="logo-preview-container" id="settingsLogoPreview">
                                             <!-- Dynamic preview loaded by JS -->
-                                            <svg class="default-logo" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
-                                                <path d="M19 10.5V19C19 20.1046 18.1046 21 17 21H7C5.89543 21 5 20.1046 5 19V10.5M12 3V21M3 12H21M12 3L9 7M12 3L15 7" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+                                            <svg class="default-logo" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" xmlns="http://www.w3.org/2000/svg">
+                                                <g transform="translate(8.2 10.2) rotate(-38)">
+                                                    <rect x="-3" y="-6.2" width="6" height="12.4" rx="3"/>
+                                                    <line x1="-3" y1="0" x2="3" y2="0"/>
+                                                </g>
+                                                <line x1="13" y1="19" x2="13" y2="14"/>
+                                                <line x1="16.8" y1="19" x2="16.8" y2="10.5"/>
+                                                <line x1="20.6" y1="19" x2="20.6" y2="6.5"/>
                                             </svg>
                                         </div>
                                         <div class="upload-controls">
@@ -1489,7 +1508,7 @@
                     <div class="guide-section-grid" style="margin-bottom: 10px;">
                         <div class="guide-module-card">
                             <div class="guide-step-header">
-                                <span class="guide-step-num">⬇</span>
+                                <img src="downloads/unified-server-logo.svg" alt="شعار السيرفر الموحد" style="width:28px;height:28px;border-radius:7px;flex-shrink:0;">
                                 <span class="guide-module-title">السيرفر الموحّد (المزامنة + الطباعة + شريط المهام)</span>
                             </div>
                             <p class="text-muted" style="font-size: 12.5px; margin: 0;">ملف واحد يجمع مزامنة النظام (8080) وسيرفر طباعة ملصقات الأدوية (9123) مع تشغيل تلقائي وأيقونة في شريط المهام لفتح المواقع أو اختيار الطابعة أو الإغلاق.</p>

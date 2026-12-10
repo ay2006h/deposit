@@ -816,8 +816,14 @@ document.getElementById("loginBrandName").textContent = pharmacyName;
 
     const logoHtml = pharmacyLogo 
         ? `<img src="${pharmacyLogo}" alt="لوجو الصيدلية">`
-        : `<svg class="default-logo" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
-            <path d="M19 10.5V19C19 20.1046 18.1046 21 17 21H7C5.89543 21 5 20.1046 5 19V10.5M12 3V21M3 12H21M12 3L9 7M12 3L15 7" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+        : `<svg class="default-logo" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" xmlns="http://www.w3.org/2000/svg">
+            <g transform="translate(8.2 10.2) rotate(-38)">
+                <rect x="-3" y="-6.2" width="6" height="12.4" rx="3"/>
+                <line x1="-3" y1="0" x2="3" y2="0"/>
+            </g>
+            <line x1="13" y1="19" x2="13" y2="14"/>
+            <line x1="16.8" y1="19" x2="16.8" y2="10.5"/>
+            <line x1="20.6" y1="19" x2="20.6" y2="6.5"/>
            </svg>`;
 
     sidebarLogoContainer.innerHTML = logoHtml;
@@ -1610,7 +1616,7 @@ function renderRecentActivities() {
             amountText = `<span class="text-danger">-${formatNumber(act.rawAmount)} ${state.settings.currencySymbol}</span>`;
         } else if (act.type === "custody_rec") {
             colorClass = "act-recon";
-            iconSvg = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22c5.523 0 10-4.477 10-10S17.523 2 12 2 2 6.477 2 12s4.477 10 10 10z"/><path d="M12 8v8M8 12h8"/></svg>`;
+            iconSvg = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="6" width="20" height="14" rx="2"/><path d="M2 10h20"/><circle cx="17" cy="15" r="1.5"/></svg>`;
             amountText = `<span class="text-success">+${formatNumber(act.rawAmount)} ${state.settings.currencySymbol}</span>`;
         } else {
             colorClass = "act-expense";
@@ -4468,8 +4474,14 @@ function generateCustodyPDF() {
     const pdfLogoContainer = document.getElementById("pdfLogoContainer");
     pdfLogoContainer.innerHTML = pharmacyLogo 
         ? `<img src="${pharmacyLogo}" alt="لوجو" style="width: 100%; height: 100%; object-fit: cover;">`
-        : `<svg style="width: 32px; height: 32px; color: #10b981;" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
-            <path d="M19 10.5V19C19 20.1046 18.1046 21 17 21H7C5.89543 21 5 20.1046 5 19V10.5M12 3V21M3 12H21M12 3L9 7M12 3L15 7" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+        : `<svg style="width: 32px; height: 32px; color: #10b981;" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" xmlns="http://www.w3.org/2000/svg">
+            <g transform="translate(8.2 10.2) rotate(-38)">
+                <rect x="-3" y="-6.2" width="6" height="12.4" rx="3"/>
+                <line x1="-3" y1="0" x2="3" y2="0"/>
+            </g>
+            <line x1="13" y1="19" x2="13" y2="14"/>
+            <line x1="16.8" y1="19" x2="16.8" y2="10.5"/>
+            <line x1="20.6" y1="19" x2="20.6" y2="6.5"/>
            </svg>`;
 
     // 2. Calculate Totals & Detailed Invoices for the PDF (filtered by selected month)
@@ -5815,8 +5827,14 @@ function generateReconciliationsPDF() {
     const pdfLogoContainer = document.getElementById("pdfReconLogoContainer");
     pdfLogoContainer.innerHTML = pharmacyLogo 
         ? `<img src="${pharmacyLogo}" alt="لوجو" style="width: 100%; height: 100%; object-fit: cover;">`
-        : `<svg style="width: 32px; height: 32px; color: #10b981;" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
-            <path d="M19 10.5V19C19 20.1046 18.1046 21 17 21H7C5.89543 21 5 20.1046 5 19V10.5M12 3V21M3 12H21M12 3L9 7M12 3L15 7" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+        : `<svg style="width: 32px; height: 32px; color: #10b981;" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" xmlns="http://www.w3.org/2000/svg">
+            <g transform="translate(8.2 10.2) rotate(-38)">
+                <rect x="-3" y="-6.2" width="6" height="12.4" rx="3"/>
+                <line x1="-3" y1="0" x2="3" y2="0"/>
+            </g>
+            <line x1="13" y1="19" x2="13" y2="14"/>
+            <line x1="16.8" y1="19" x2="16.8" y2="10.5"/>
+            <line x1="20.6" y1="19" x2="20.6" y2="6.5"/>
            </svg>`;
           
     const recons = state.reconciliations.filter(r => r.monthId === targetMonth);
@@ -5905,8 +5923,14 @@ function generateMonthlyReportPDF() {
     const pdfLogoContainer = document.getElementById("pdfReportLogoContainer");
     pdfLogoContainer.innerHTML = pharmacyLogo 
         ? `<img src="${pharmacyLogo}" alt="لوجو" style="width: 100%; height: 100%; object-fit: cover;">`
-        : `<svg style="width: 32px; height: 32px; color: #10b981;" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
-            <path d="M19 10.5V19C19 20.1046 18.1046 21 17 21H7C5.89543 21 5 20.1046 5 19V10.5M12 3V21M3 12H21M12 3L9 7M12 3L15 7" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+        : `<svg style="width: 32px; height: 32px; color: #10b981;" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" xmlns="http://www.w3.org/2000/svg">
+            <g transform="translate(8.2 10.2) rotate(-38)">
+                <rect x="-3" y="-6.2" width="6" height="12.4" rx="3"/>
+                <line x1="-3" y1="0" x2="3" y2="0"/>
+            </g>
+            <line x1="13" y1="19" x2="13" y2="14"/>
+            <line x1="16.8" y1="19" x2="16.8" y2="10.5"/>
+            <line x1="20.6" y1="19" x2="20.6" y2="6.5"/>
            </svg>`;
           
     const cashLedger = getCashLedger();

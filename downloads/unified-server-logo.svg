@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <defs>
+    <linearGradient id="srvBg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0f172a" />
+      <stop offset="55%" stop-color="#1e3a8a" />
+      <stop offset="100%" stop-color="#0284c7" />
+    </linearGradient>
+    <linearGradient id="bladeGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#f8fafc" />
+      <stop offset="100%" stop-color="#bae6fd" />
+    </linearGradient>
+  </defs>
+  <rect x="2" y="2" width="60" height="60" rx="15" fill="url(#srvBg)" stroke="#38bdf8" stroke-width="2" />
+  <rect x="5" y="5" width="54" height="54" rx="12" fill="none" stroke="#bae6fd" stroke-opacity="0.2" stroke-width="1" />
+  <!-- Dual-Port Sync Bridge Arc -->
+  <path d="M12 22 C8 26, 8 38, 12 42" fill="none" stroke="#38bdf8" stroke-width="2.8" stroke-linecap="round" />
+  <!-- Top Blade: Sync Server (8080) -->
+  <rect x="15" y="15" width="37" height="13" rx="4.5" fill="url(#bladeGrad)" />
+  <circle cx="22.5" cy="21.5" r="3" fill="#10b981" />
+  <rect x="29" y="19.8" width="17" height="3.4" rx="1.7" fill="#1e3a8a" opacity="0.45" />
+  <!-- Bottom Blade: Print Server (9123) -->
+  <rect x="15" y="36" width="37" height="13" rx="4.5" fill="url(#bladeGrad)" />
+  <circle cx="22.5" cy="42.5" r="3" fill="#f59e0b" />
+  <rect x="29" y="40.8" width="17" height="3.4" rx="1.7" fill="#1e3a8a" opacity="0.45" />
+  <!-- Inter-Blade Link Indicators -->
+  <circle cx="33.5" cy="32" r="2.2" fill="#38bdf8" />
+  <circle cx="41" cy="32" r="1.7" fill="#7dd3fc" opacity="0.8" />
+</svg>
