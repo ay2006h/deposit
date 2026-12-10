@@ -32,9 +32,9 @@
         }
         * { box-sizing: border-box; font-family: "Cairo", "Tajawal", "Segoe UI", Tahoma, sans-serif; }
         body {
-            width: 380px;
+            width: 312px;
             margin: 0;
-            padding: 14px;
+            padding: 9px 10px;
             background: var(--bg);
             color: var(--text);
             direction: rtl;
@@ -44,23 +44,23 @@
             display: flex;
             align-items: center;
             justify-content: space-between;
-            padding-bottom: 10px;
+            padding-bottom: 6px;
             border-bottom: 1px solid var(--border);
-            margin-bottom: 10px;
-            gap: 8px;
+            margin-bottom: 7px;
+            gap: 6px;
         }
         .title {
             margin: 0;
-            font-size: 14px;
+            font-size: 12.5px;
             font-weight: 800;
             color: var(--title-color);
         }
-        .badges { display: flex; gap: 6px; flex-wrap: wrap; }
+        .badges { display: flex; gap: 4px; flex-wrap: wrap; }
         .badge {
             display: inline-block;
-            padding: 3px 8px;
+            padding: 2px 6px;
             border-radius: 999px;
-            font-size: 11px;
+            font-size: 10px;
             font-weight: 700;
         }
         .badge.ok { background: rgba(16, 185, 129, 0.16); color: #10b981; border: 1px solid rgba(16, 185, 129, 0.45); }
@@ -68,20 +68,20 @@
         .card {
             background: var(--card-bg);
             border: 1px solid var(--border);
-            border-radius: 10px;
-            padding: 10px 12px;
-            margin-bottom: 10px;
-            font-size: 12px;
-            line-height: 1.6;
+            border-radius: 8px;
+            padding: 7px 9px;
+            margin-bottom: 7px;
+            font-size: 11px;
+            line-height: 1.45;
         }
         .power-bar {
             display: flex;
             align-items: center;
             justify-content: space-between;
-            gap: 8px;
-            padding: 9px 11px;
-            border-radius: 10px;
-            margin-bottom: 10px;
+            gap: 6px;
+            padding: 6px 9px;
+            border-radius: 8px;
+            margin-bottom: 7px;
             border: 1px solid rgba(16, 185, 129, 0.45);
             background: rgba(16, 185, 129, 0.12);
         }
@@ -92,27 +92,27 @@
         .power-state {
             display: flex;
             align-items: center;
-            gap: 7px;
-            font-size: 12px;
+            gap: 6px;
+            font-size: 11px;
             font-weight: 800;
         }
         .power-dot {
-            width: 9px;
-            height: 9px;
+            width: 8px;
+            height: 8px;
             border-radius: 50%;
             background: #10b981;
-            box-shadow: 0 0 8px rgba(16, 185, 129, 0.8);
+            box-shadow: 0 0 6px rgba(16, 185, 129, 0.8);
             flex-shrink: 0;
         }
         .power-bar.paused .power-dot {
             background: #ef4444;
-            box-shadow: 0 0 8px rgba(239, 68, 68, 0.8);
+            box-shadow: 0 0 6px rgba(239, 68, 68, 0.8);
         }
         .btn-power {
             flex: 0 0 auto !important;
-            padding: 6px 12px !important;
-            border-radius: 8px;
-            font-size: 11.5px !important;
+            padding: 4px 9px !important;
+            border-radius: 6px;
+            font-size: 10.5px !important;
             font-weight: 800;
             background: #ef4444;
             color: #ffffff;
@@ -124,28 +124,28 @@
             display: flex;
             align-items: center;
             justify-content: space-between;
-            gap: 8px;
-            padding: 7px 10px;
-            border-radius: 10px;
+            gap: 6px;
+            padding: 5px 8px;
+            border-radius: 8px;
             background: var(--card-bg);
             border: 1px solid var(--border);
-            margin-bottom: 10px;
-            font-size: 11.5px;
+            margin-bottom: 7px;
+            font-size: 10.5px;
             font-weight: 700;
         }
         .theme-pills {
             display: inline-flex;
-            gap: 4px;
+            gap: 3px;
             background: var(--pill-bg);
-            padding: 3px;
-            border-radius: 8px;
+            padding: 2px;
+            border-radius: 6px;
             border: 1px solid var(--border);
         }
         .theme-opt-btn {
             flex: 0 0 auto !important;
-            padding: 4px 8px !important;
-            border-radius: 6px !important;
-            font-size: 11px !important;
+            padding: 3px 6px !important;
+            border-radius: 5px !important;
+            font-size: 10px !important;
             background: transparent;
             color: var(--subtext);
         }
@@ -157,10 +157,10 @@
             display: none;
             background: rgba(239, 68, 68, 0.14);
             border: 1px solid rgba(239, 68, 68, 0.45);
-            border-radius: 9px;
-            padding: 8px 10px;
-            margin-bottom: 10px;
-            font-size: 11.5px;
+            border-radius: 8px;
+            padding: 6px 8px;
+            margin-bottom: 7px;
+            font-size: 10.5px;
             font-weight: 700;
             color: #ef4444;
         }
@@ -172,79 +172,107 @@
             display: none;
             background: rgba(245, 158, 11, 0.15);
             border: 1px solid rgba(245, 158, 11, 0.5);
-            border-radius: 10px;
-            padding: 9px 11px;
-            margin-bottom: 10px;
-            font-size: 12px;
+            border-radius: 8px;
+            padding: 6px 8px;
+            margin-bottom: 7px;
+            font-size: 11px;
             color: #d97706;
         }
         .update-box a {
             display: inline-block;
-            margin-top: 6px;
+            margin-top: 4px;
             background: #10b981;
             color: #ffffff;
             text-decoration: none;
-            padding: 5px 10px;
-            border-radius: 7px;
+            padding: 3px 8px;
+            border-radius: 6px;
             font-weight: 700;
+            font-size: 10.5px;
         }
-        .btn-row { display: flex; gap: 7px; flex-wrap: wrap; margin-bottom: 8px; }
-        button {
-            flex: 1 1 46%;
-            padding: 8px 9px;
+        .group-box {
+            background: var(--card-bg);
+            border: 1px solid var(--border);
             border-radius: 8px;
+            padding: 6px 7px;
+            margin-bottom: 6px;
+        }
+        .group-head {
+            font-size: 10px;
+            font-weight: 800;
+            color: var(--muted);
+            margin-bottom: 5px;
+        }
+        .btn-row { display: flex; gap: 5px; flex-wrap: wrap; margin-bottom: 5px; }
+        .btn-row:last-child { margin-bottom: 0; }
+        button {
+            flex: 1 1 30%;
+            padding: 5px 6px;
+            border-radius: 6px;
             border: none;
-            font-size: 12px;
+            font-size: 10.5px;
             font-weight: 700;
             cursor: pointer;
+            line-height: 1.3;
         }
         .btn-primary { background: #10b981; color: #ffffff; }
         .btn-accent { background: #0284c7; color: #ffffff; }
         .btn-secondary { background: var(--btn-sec-bg); color: var(--btn-sec-text); border: 1px solid var(--border); }
-        label { display: block; font-size: 11px; color: var(--muted); margin-bottom: 3px; margin-top: 7px; }
+        details.settings-fold {
+            background: var(--card-bg);
+            border: 1px solid var(--border);
+            border-radius: 8px;
+            padding: 6px 9px;
+            margin-top: 6px;
+        }
+        details.settings-fold summary {
+            cursor: pointer;
+            font-size: 11px;
+            font-weight: 800;
+            color: var(--subtext);
+            outline: none;
+        }
+        label { display: block; font-size: 10px; color: var(--muted); margin-bottom: 2px; margin-top: 5px; }
         input[type="text"], select {
             width: 100%;
-            padding: 6px 8px;
-            border-radius: 7px;
+            padding: 4px 6px;
+            border-radius: 6px;
             border: 1px solid var(--border);
             background: var(--input-bg);
             color: var(--text);
-            font-size: 11.5px;
+            font-size: 10.5px;
         }
         input[type="text"] { direction: ltr; }
         .chk {
             display: flex;
             align-items: center;
-            gap: 6px;
-            margin-top: 8px;
-            font-size: 11.5px;
+            gap: 5px;
+            margin-top: 6px;
+            font-size: 10.5px;
             color: var(--subtext);
             cursor: pointer;
         }
-        .msg { font-size: 11.5px; color: #10b981; margin-top: 6px; min-height: 16px; }
+        .msg { font-size: 10.5px; color: #10b981; margin-top: 5px; min-height: 14px; }
     </style>
 </head>
 <body>
     <div class="header">
         <h1 class="title">الصيدلية الموحّد × جوليب</h1>
         <div class="badges">
-            <span class="badge err" id="serverStatusBadge">8080: فحص...</span>
-            <span class="badge err" id="printerStatusBadge">9123: فحص...</span>
+            <span class="badge err" id="serverStatusBadge">8080: ...</span>
+            <span class="badge err" id="printerStatusBadge">9123: ...</span>
         </div>
     </div>
 
-    <!-- Master Extension Power Switch -->
     <div class="power-bar" id="extPowerBar">
         <div class="power-state">
             <span class="power-dot"></span>
-            <span id="extPowerLabel">الإضافة مفعّلة وتعمل</span>
+            <span id="extPowerLabel">الإضافة مفعّلة</span>
         </div>
-        <button type="button" class="btn-power" id="btnToggleExtensionPower">⏸️ إيقاف مؤقت</button>
+        <button type="button" class="btn-power" id="btnToggleExtensionPower">⏸️ إيقاف</button>
     </div>
 
-    <!-- Dark / Light / System Theme Switcher -->
     <div class="theme-row">
-        <span>🎨 مظهر الإضافة:</span>
+        <span>🎨 المظهر:</span>
         <div class="theme-pills" id="themeSwitcher">
             <button type="button" class="theme-opt-btn" data-theme="dark">🌙 داكن</button>
             <button type="button" class="theme-opt-btn" data-theme="light">☀️ فاتح</button>
@@ -252,8 +280,7 @@
         </div>
     </div>
 
-    <!-- Barcode Scanner Arabic-to-English Auto-Fix Quick Toggle -->
-    <div class="card" style="padding:8px 11px;">
+    <div class="card" style="padding:5px 8px;">
         <label class="chk" style="margin-top:0;font-weight:700;">
             <input type="checkbox" id="barcodeArabicFixChk" checked>
             <span>🔤 تصحيح لغة الباركود تلقائياً (عربي ← إنجليزي)</span>
@@ -261,84 +288,91 @@
     </div>
 
     <div class="paused-notice" id="pausedNoticeBox">
-        ⏸️ الإضافة متوقفة مؤقتاً — تم إخفاء الشريط وتعطيل اعتراض الباركود وغلق الجلسة في جوليب لحين إعادة التشغيل.
+        ⏸️ الإضافة متوقفة مؤقتاً — لا توجد أي أشرطة أو مستمعات نشطة في جوليب.
     </div>
 
     <div class="update-box" id="popupUpdateBox">
         <div id="popupUpdateText">🔄 يتوفر تحديث جديد للسيرفر الموحّد!</div>
-        <a id="popupUpdateLink" href="https://deposit-rust-three.vercel.app/downloads/Pharmacy_Local_Server.bat" target="_blank" rel="noopener">⬇ تحميل وتحديث السيرفر</a>
+        <a id="popupUpdateLink" href="https://deposit-rust-three.vercel.app/downloads/Pharmacy_Local_Server.bat" target="_blank" rel="noopener">⬇ تحديث السيرفر</a>
     </div>
 
     <div class="card" id="sessionInfoCard">
-        <div>جاري تحميل حالة الجلسة والطابعة...</div>
+        <div>جاري تحميل الحالة...</div>
     </div>
 
     <div id="popupActionsWrap">
-        <div class="btn-row">
-            <button class="btn-accent" id="btnLabelModal">🏷️ طباعة ملصقات السلة</button>
-            <button class="btn-primary" id="btnExportModal">📊 تصدير المنتجات Excel</button>
+        <div class="group-box">
+            <div class="group-head">🏷️ الملصقات والشيفت</div>
+            <div class="btn-row">
+                <button class="btn-accent" id="btnLabelModal">🏷️ ملصقات</button>
+                <button class="btn-secondary" id="btnOpenPosModal">💰 فتح الشيفت</button>
+                <button class="btn-secondary" id="btnClosePosModal">🔒 غلق الشيفت</button>
+            </div>
         </div>
-        <div class="btn-row">
-            <button class="btn-accent" id="btnPaymentsModal">💳 المبيعات (يومي / شهري / الأشهر السابقة)</button>
+
+        <div class="group-box">
+            <div class="group-head">📊 المبيعات وحركة الأصناف والإكسيل</div>
+            <div class="btn-row">
+                <button class="btn-accent" id="btnPaymentsModal">💳 المبيعات</button>
+                <button class="btn-primary" id="btnMovementModal">📈 حركة الأصناف</button>
+                <button class="btn-primary" id="btnExportModal">📊 Excel</button>
+            </div>
         </div>
-        <div class="btn-row">
-            <button class="btn-primary" id="btnMovementModal">📈 حركة الأصناف باليوم ومزامنة DataSolu</button>
-        </div>
-        <div class="btn-row">
-            <button class="btn-secondary" id="btnOpenPosModal">💰 عدّ كاش الفتح</button>
-            <button class="btn-secondary" id="btnClosePosModal">🔒 عدّ وتسوية الغلق</button>
-        </div>
-        <div class="btn-row">
-            <button class="btn-secondary" id="btnToggleToolbar">👁️ إظهار / إخفاء الشريط</button>
+
+        <div class="group-box">
+            <div class="group-head">🎛️ الأشرطة العائمة والروابط</div>
+            <div class="btn-row">
+                <button class="btn-secondary" id="btnToggleToolbar">👁️ إظهار / إخفاء</button>
+                <button class="btn-secondary" id="btnResetToolbarPos">↺ إعادة الترتيب</button>
+            </div>
+            <div class="btn-row">
+                <button class="btn-secondary" id="btnOpenDepositSite">deposit</button>
+                <button class="btn-secondary" id="btnOpenLabelSite">الملصقات</button>
+                <button class="btn-secondary" id="btnOpenDataSoluSite">DataSolu</button>
+            </div>
         </div>
     </div>
 
-    <div class="btn-row">
-        <button class="btn-secondary" id="btnOpenDepositSite">موقع الحسابات (deposit)</button>
-        <button class="btn-secondary" id="btnOpenLabelSite">موقع الملصقات (label)</button>
-    </div>
-    <div class="btn-row">
-        <button class="btn-secondary" id="btnOpenDataSoluSite">📊 موقع التحليلات (DataSolu)</button>
-    </div>
+    <details class="settings-fold">
+        <summary>⚙️ الإعدادات والروابط المتقدمة</summary>
 
-    <div class="card">
         <label for="serverUrlInput">رابط سيرفر المزامنة (8080)</label>
         <input type="text" id="serverUrlInput" value="http://127.0.0.1:8080">
 
         <label for="printServerUrlInput">رابط سيرفر الطباعة (9123)</label>
         <input type="text" id="printServerUrlInput" value="http://127.0.0.1:9123">
 
-        <label for="depositAppUrlInput">رابط موقع نظام الصيدلية</label>
+        <label for="depositAppUrlInput">رابط موقع الحسابات (deposit)</label>
         <input type="text" id="depositAppUrlInput" value="https://deposit-rust-three.vercel.app/">
 
-        <label for="labelAppUrlInput">رابط موقع طباعة الملصقات</label>
+        <label for="labelAppUrlInput">رابط موقع الملصقات (label)</label>
         <input type="text" id="labelAppUrlInput" value="https://label.ahesolu.com">
 
-        <label for="dataSoluAppUrlInput">رابط موقع تحليلات DataSolu</label>
+        <label for="dataSoluAppUrlInput">رابط تحليلات DataSolu</label>
         <input type="text" id="dataSoluAppUrlInput" value="https://data.ahesolu.com">
 
         <label class="chk">
-            <input type="checkbox" id="autoPromptOpenChk" checked>
+            <input type="checkbox" id="autoPromptOpenChk">
             فتح عدّاد البداية تلقائياً عند دخول نقطة البيع
         </label>
 
         <label class="chk">
-            <input type="checkbox" id="autoPromptCloseChk" checked>
-            اعتراض زر غلق الجلسة في جوليب لعدّ الكاش
+            <input type="checkbox" id="autoBackgroundSyncChk">
+            مزامنة DataSolu تلقائياً في الخلفية كل 30 دقيقة
         </label>
 
         <label for="posLockModeSelect">نظام منع تكرار عدّ الفتح والغلق</label>
         <select id="posLockModeSelect">
-            <option value="daily">مرة واحدة يومياً (لا فتح قبل الغلق، ولا غلق متكرر لليوم)</option>
-            <option value="shift">مرة واحدة لكل وردية (لا فتح قبل الغلق، ولا غلق متكرر لنفس الوردية)</option>
-            <option value="unlimited">مرن / بدون قفل تلقائي (متاح دائماً يدوياً)</option>
+            <option value="daily">مرة واحدة يومياً</option>
+            <option value="shift">مرة واحدة لكل وردية</option>
+            <option value="unlimited">مرن (متاح دائماً يدوياً)</option>
         </select>
 
-        <div class="btn-row" style="margin-top:10px;margin-bottom:0;">
+        <div class="btn-row" style="margin-top:8px;">
             <button class="btn-primary" id="btnSaveSettings">حفظ الإعدادات</button>
         </div>
-        <div class="msg" id="saveMsg"></div>
-    </div>
+    </details>
+    <div class="msg" id="saveMsg"></div>
 
     <script src="popup.js"></script>
 </body>

@@ -33,8 +33,8 @@ function applyPowerState(enabled) {
     const actionsWrap = document.getElementById("popupActionsWrap");
 
     if (powerBar) powerBar.classList.toggle("paused", !isEnabled);
-    if (powerLabel) powerLabel.textContent = isEnabled ? "الإضافة مفعّلة وتعمل" : "الإضافة متوقفة مؤقتاً";
-    if (powerBtn) powerBtn.textContent = isEnabled ? "⏸️ إيقاف مؤقت" : "▶️ تشغيل الإضافة";
+    if (powerLabel) powerLabel.textContent = isEnabled ? "الإضافة مفعّلة" : "متوقفة مؤقتاً";
+    if (powerBtn) powerBtn.textContent = isEnabled ? "⏸️ إيقاف" : "▶️ تشغيل";
     if (pausedNotice) pausedNotice.style.display = isEnabled ? "none" : "block";
     if (actionsWrap) actionsWrap.classList.toggle("paused-actions-dim", !isEnabled);
 }
@@ -52,7 +52,7 @@ async function initPopup() {
     const labelUrlInput = document.getElementById("labelAppUrlInput");
     const dataSoluUrlInput = document.getElementById("dataSoluAppUrlInput");
     const autoOpenChk = document.getElementById("autoPromptOpenChk");
-    const autoCloseChk = document.getElementById("autoPromptCloseChk");
+    const autoSyncChk = document.getElementById("autoBackgroundSyncChk");
     const barcodeFixChk = document.getElementById("barcodeArabicFixChk");
     const lockModeSelect = document.getElementById("posLockModeSelect");
     const saveMsg = document.getElementById("saveMsg");
@@ -74,8 +74,8 @@ async function initPopup() {
         depositUrlInput.value = settingsRes.settings.depositAppUrl;
         labelUrlInput.value = settingsRes.settings.labelAppUrl || "https://label.ahesolu.com";
         if (dataSoluUrlInput) dataSoluUrlInput.value = settingsRes.settings.dataSoluAppUrl || "https://data.ahesolu.com";
-        autoOpenChk.checked = settingsRes.settings.autoPromptOpen !== false;
-        if (autoCloseChk) autoCloseChk.checked = settingsRes.settings.autoPromptClose !== false;
+        autoOpenChk.checked = settingsRes.settings.autoPromptOpen === true;
+        if (autoSyncChk) autoSyncChk.checked = settingsRes.settings.autoBackgroundSync === true;
         if (barcodeFixChk) barcodeFixChk.checked = settingsRes.settings.barcodeArabicFix !== false;
         currentExtensionEnabled = settingsRes.settings.extensionEnabled !== false;
         currentThemeMode = settingsRes.settings.themeMode || "system";
@@ -98,23 +98,23 @@ async function initPopup() {
 
     if (ctxRes.ok && ctxRes.serverOnline) {
         statusBadge.className = "badge ok";
-        statusBadge.textContent = "8080 متصل";
+        statusBadge.textContent = "8080 ✓";
     } else {
         statusBadge.className = "badge err";
-        statusBadge.textContent = "8080 مغلق";
+        statusBadge.textContent = "8080 ✕";
     }
 
     if (labelRes && labelRes.printerOnline) {
         printerBadge.className = "badge ok";
-        printerBadge.textContent = "9123 متصل";
+        printerBadge.textContent = "9123 ✓";
     } else {
         printerBadge.className = "badge err";
-        printerBadge.textContent = "9123 مغلق";
+        printerBadge.textContent = "9123 ✕";
     }
 
     if (updateRes && updateRes.ok && updateRes.updateAvailable) {
         updateBox.style.display = "block";
-        updateText.textContent = `🔄 يتوفر تحديث جديد للسيرفر الموحّد (v${updateRes.latestVersion}) — الحالي: v${updateRes.runningVersion}`;
+        updateText.textContent = `🔄 تحديث للسيرفر (v${updateRes.latestVersion}) — الحالي: v${updateRes.runningVersion}`;
         if (updateRes.downloadUrl) updateLink.href = updateRes.downloadUrl;
     } else {
         updateBox.style.display = "none";
@@ -125,24 +125,24 @@ async function initPopup() {
         ? labelRes.data.pinnedRecipes.length
         : 0;
     const printerName = (labelRes && labelRes.activePrinter) || "غير محددة";
-    const verLabel = (updateRes && updateRes.runningVersion) ? `v${updateRes.runningVersion}` : "غير متصل";
+    const verLabel = (updateRes && updateRes.runningVersion) ? `v${updateRes.runningVersion}` : "مغلق";
 
     let infoHtml = "";
     const activeOpen = (ctxRes && (ctxRes.activeOpening || ctxRes.activeSession)) || null;
     if (activeOpen) {
-        infoHtml += `<div><strong>فتح مسجّل (قيد الوردية):</strong> ${activeOpen.date || ""} ${activeOpen.time || ""} — <strong>${Number(activeOpen.openingCash || 0).toFixed(2)} ${currency}</strong></div>`;
+        infoHtml += `<div><strong>فتح نشط:</strong> ${activeOpen.time || ""} — <strong>${Number(activeOpen.openingCash || 0).toFixed(2)} ${currency}</strong></div>`;
     } else {
-        infoHtml += `<div>لا توجد جلسة مفتوحة مسجّلة حالياً.</div>`;
+        infoHtml += `<div>لا توجد جلسة مفتوحة مسجّلة.</div>`;
     }
     if (ctxRes && ctxRes.todayClosingRecon) {
         const cr = ctxRes.todayClosingRecon;
-        infoHtml += `<div><strong>غلق اليوم:</strong> مسجّل (${cr.time || ""}) — كاش السيستم <strong>${Number(cr.systemCash || 0).toFixed(2)} ${currency}</strong> (${cr.status || ""})</div>`;
+        infoHtml += `<div><strong>غلق اليوم:</strong> ${cr.time || ""} — ${Number(cr.systemCash || 0).toFixed(2)} ${currency}</div>`;
     }
     infoHtml += `<div><strong>السيرفر:</strong> ${verLabel} | <strong>الطابعة:</strong> ${printerName} | <strong>المثبتة:</strong> ${pinnedCount}</div>`;
     if (snapMetaRes && snapMetaRes.exists && snapMetaRes.updatedAt) {
         const dtStr = new Date(snapMetaRes.updatedAt).toLocaleString("ar-EG", { hour: "2-digit", minute: "2-digit", day: "numeric", month: "numeric" });
         const bName = (snapMetaRes.meta && snapMetaRes.meta.branchName) || "الفرع";
-        infoHtml += `<div><strong>مزامنة DataSolu:</strong> ${bName} (آخر تحديث: ${dtStr})</div>`;
+        infoHtml += `<div><strong>DataSolu:</strong> ${bName} (${dtStr})</div>`;
     }
     sessionCard.innerHTML = infoHtml;
 
@@ -151,7 +151,7 @@ async function initPopup() {
         applyPowerState(currentExtensionEnabled);
         await sendBg("SAVE_SETTINGS", { extensionEnabled: currentExtensionEnabled });
         saveMsg.style.color = currentExtensionEnabled ? "#10b981" : "#f59e0b";
-        saveMsg.textContent = currentExtensionEnabled ? "▶️ تم تشغيل الإضافة وتفعيلها." : "⏸️ تم إيقاف الإضافة مؤقتاً.";
+        saveMsg.textContent = currentExtensionEnabled ? "▶️ تم تشغيل الإضافة." : "⏸️ تم إيقاف الإضافة مؤقتاً.";
     });
 
     document.querySelectorAll(".theme-opt-btn").forEach((btn) => {
@@ -163,10 +163,10 @@ async function initPopup() {
             saveMsg.style.color = "#10b981";
             saveMsg.textContent =
                 nextTheme === "light"
-                    ? "☀️ تم التبديل للوضع الفاتح."
+                    ? "☀️ الوضع الفاتح"
                     : nextTheme === "dark"
-                    ? "🌙 تم التبديل للوضع الداكن."
-                    : "💻 تم ربط المظهر بإعداد النظام.";
+                    ? "🌙 الوضع الداكن"
+                    : "💻 حسب النظام";
         });
     });
 
@@ -176,21 +176,21 @@ async function initPopup() {
             await sendBg("SAVE_SETTINGS", { barcodeArabicFix: enabled });
             saveMsg.style.color = "#10b981";
             saveMsg.textContent = enabled
-                ? "🔤 تم تفعيل التصحيح التلقائي للباركود عند الكتابة بالعربية."
-                : "تم إيقاف التصحيح التلقائي للباركود.";
+                ? "🔤 تم تفعيل تصحيح لغة الباركود."
+                : "تم إيقاف تصحيح الباركود.";
         });
     }
 
     const sendToActiveTab = async (type) => {
         if (!currentExtensionEnabled) {
             saveMsg.style.color = "#ef4444";
-            saveMsg.textContent = "الإضافة متوقفة مؤقتاً — اضغط «تشغيل الإضافة» أولاً.";
+            saveMsg.textContent = "الإضافة متوقفة — اضغط تشغيل أولاً.";
             return;
         }
         const tabs = await chrome.tabs.query({ active: true, currentWindow: true });
         const tab = tabs && tabs[0];
         if (!tab || !tab.url || !/juleb\.com/i.test(tab.url)) {
-            saveMsg.style.color = "#fcd34d";
+            saveMsg.style.color = "#f59e0b";
             saveMsg.textContent = "افتح صفحة جوليب أولاً ثم اضغط الزر.";
             return;
         }
@@ -205,6 +205,8 @@ async function initPopup() {
     document.getElementById("btnOpenPosModal").addEventListener("click", () => sendToActiveTab("TRIGGER_OPEN_MODAL"));
     document.getElementById("btnClosePosModal").addEventListener("click", () => sendToActiveTab("TRIGGER_CLOSE_MODAL"));
     document.getElementById("btnToggleToolbar").addEventListener("click", () => sendToActiveTab("TOGGLE_TOOLBAR_VISIBILITY"));
+    const resetPosBtn = document.getElementById("btnResetToolbarPos");
+    if (resetPosBtn) resetPosBtn.addEventListener("click", () => sendToActiveTab("RESET_TOOLBAR_POSITIONS"));
 
     document.getElementById("btnOpenDepositSite").addEventListener("click", () => {
         chrome.tabs.create({ url: depositUrlInput.value.trim() || "https://deposit-rust-three.vercel.app/" });
@@ -227,7 +229,8 @@ async function initPopup() {
             labelAppUrl: labelUrlInput.value,
             dataSoluAppUrl: dataSoluUrlInput ? dataSoluUrlInput.value : "https://data.ahesolu.com",
             autoPromptOpen: autoOpenChk.checked,
-            autoPromptClose: autoCloseChk ? autoCloseChk.checked : true,
+            autoPromptClose: false,
+            autoBackgroundSync: autoSyncChk ? autoSyncChk.checked : false,
             barcodeArabicFix: barcodeFixChk ? barcodeFixChk.checked : true,
             themeMode: currentThemeMode,
             extensionEnabled: currentExtensionEnabled,
@@ -238,9 +241,9 @@ async function initPopup() {
             saveMsg.textContent = "تم حفظ الإعدادات.";
             const ping = await sendBg("PING_SERVER");
             statusBadge.className = ping.ok ? "badge ok" : "badge err";
-            statusBadge.textContent = ping.ok ? "8080 متصل" : "8080 مغلق";
+            statusBadge.textContent = ping.ok ? "8080 ✓" : "8080 ✕";
             printerBadge.className = ping.printOk ? "badge ok" : "badge err";
-            printerBadge.textContent = ping.printOk ? "9123 متصل" : "9123 مغلق";
+            printerBadge.textContent = ping.printOk ? "9123 ✓" : "9123 ✕";
         }
     });
 }

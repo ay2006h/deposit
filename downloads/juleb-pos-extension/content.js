@@ -46,8 +46,6 @@
         "يرجى رج الزجاجة جيداً قبل الاستخدام"
     ];
 
-    let bypassCloseUntil = 0;
-    let pendingCloseButton = null;
     let currentModalType = null;
     let lastCheckedRouteKey = "";
     let promptedOpenKeys = new Set();
@@ -64,22 +62,31 @@
         activeOpening: null,
         todayClosingRecon: null,
         posLockMode: "daily",
-        autoPromptClose: true,
         currencySymbol: "ج.م",
         updateInfo: null
     };
 
+    const TOOLBAR_GROUP_IDS = ["ops", "analytics", "tools"];
+    const DEFAULT_TOOLBAR_GROUPS = {
+        ops: { left: null, top: null, pinned: false, collapsed: false },
+        analytics: { left: null, top: null, pinned: false, collapsed: false },
+        tools: { left: null, top: null, pinned: false, collapsed: false }
+    };
     let toolbarState = {
-        left: null,
-        top: null,
-        pinned: false,
-        hidden: false
+        hidden: false,
+        groups: {
+            ops: { ...DEFAULT_TOOLBAR_GROUPS.ops },
+            analytics: { ...DEFAULT_TOOLBAR_GROUPS.analytics },
+            tools: { ...DEFAULT_TOOLBAR_GROUPS.tools }
+        }
     };
 
     let extSettings = {
         extensionEnabled: true,
         barcodeArabicFix: true,
-        themeMode: "system"
+        themeMode: "system",
+        autoPromptOpen: false,
+        autoBackgroundSync: false
     };
 
     function resolveEffectiveTheme(mode) {
@@ -94,7 +101,15 @@
 
     function applyExtensionThemeToDom() {
         const eff = resolveEffectiveTheme(extSettings.themeMode);
-        ["pfs-pos-overlay", "pfs-pos-toolbar", "pfs-pos-restore-tab", "pfs-pos-toast", "pfs-scan-banner"].forEach(id => {
+        [
+            "pfs-pos-overlay",
+            "pfs-pos-bar-ops",
+            "pfs-pos-bar-analytics",
+            "pfs-pos-bar-tools",
+            "pfs-pos-restore-tab",
+            "pfs-pos-toast",
+            "pfs-scan-banner"
+        ].forEach(id => {
             const el = document.getElementById(id);
             if (el) el.setAttribute("data-pfs-theme", eff);
         });
@@ -102,12 +117,17 @@
 
     function removeExtensionUiFromDom() {
         closeActiveModal();
-        const tb = document.getElementById("pfs-pos-toolbar");
-        if (tb) tb.remove();
-        const rt = document.getElementById("pfs-pos-restore-tab");
-        if (rt) rt.remove();
-        const sb = document.getElementById("pfs-scan-banner");
-        if (sb) sb.remove();
+        [
+            "pfs-pos-toolbar",
+            "pfs-pos-bar-ops",
+            "pfs-pos-bar-analytics",
+            "pfs-pos-bar-tools",
+            "pfs-pos-restore-tab",
+            "pfs-scan-banner"
+        ].forEach(id => {
+            const el = document.getElementById(id);
+            if (el) el.remove();
+        });
     }
 
     function applyExtensionEnabledState(enabled) {
@@ -128,6 +148,8 @@
                 extSettings.extensionEnabled = res.settings.extensionEnabled !== false;
                 extSettings.barcodeArabicFix = res.settings.barcodeArabicFix !== false;
                 extSettings.themeMode = ["dark", "light", "system"].includes(res.settings.themeMode) ? res.settings.themeMode : "system";
+                extSettings.autoPromptOpen = res.settings.autoPromptOpen === true;
+                extSettings.autoBackgroundSync = res.settings.autoBackgroundSync === true;
             }
         } catch (_) {}
         applyExtensionThemeToDom();
@@ -910,13 +932,24 @@
     }
 
     // -------------------------------------------------------------
-    // DRAGGABLE / PINNABLE / HIDEABLE FLOATING TOOLBAR
+    // 3 INDEPENDENT DRAGGABLE / COLLAPSIBLE / PINNABLE MINI-BARS
     // -------------------------------------------------------------
     async function loadToolbarState() {
         try {
             const data = await chrome.storage.local.get(["pfsToolbarState"]);
-            if (data && data.pfsToolbarState) {
-                toolbarState = { ...toolbarState, ...data.pfsToolbarState };
+            const saved = data && data.pfsToolbarState;
+            if (saved) {
+                toolbarState.hidden = Boolean(saved.hidden);
+                const sg = (saved.groups && typeof saved.groups === "object") ? saved.groups : {};
+                TOOLBAR_GROUP_IDS.forEach(gk => {
+                    const g = sg[gk] || {};
+                    toolbarState.groups[gk] = {
+                        left: typeof g.left === "number" ? g.left : null,
+                        top: typeof g.top === "number" ? g.top : null,
+                        pinned: Boolean(g.pinned),
+                        collapsed: Boolean(g.collapsed)
+                    };
+                });
             }
         } catch (_) {}
     }
@@ -927,19 +960,112 @@
         } catch (_) {}
     }
 
-    function clampToolbarPosition(el) {
-        if (!el || toolbarState.left === null || toolbarState.top === null) return;
+    function clampBarPosition(el, groupKey) {
+        const grp = toolbarState.groups[groupKey];
+        if (!el || !grp) return;
+        if (grp.left === null || grp.top === null) {
+            el.style.left = "";
+            el.style.top = "";
+            el.style.right = "";
+            el.style.bottom = "";
+            return;
+        }
         const rect = el.getBoundingClientRect();
-        const w = rect.width || 360;
-        const h = rect.height || 40;
+        const w = rect.width || 160;
+        const h = rect.height || 30;
         const maxLeft = Math.max(8, window.innerWidth - w - 8);
         const maxTop = Math.max(8, window.innerHeight - h - 8);
-        const left = Math.min(Math.max(8, toolbarState.left), maxLeft);
-        const top = Math.min(Math.max(8, toolbarState.top), maxTop);
+        const left = Math.min(Math.max(8, grp.left), maxLeft);
+        const top = Math.min(Math.max(8, grp.top), maxTop);
         el.style.left = `${left}px`;
         el.style.top = `${top}px`;
         el.style.right = "auto";
         el.style.bottom = "auto";
+    }
+
+    function renderMiniGroupBar({ groupKey, barId, groupLabel, groupIcon, dotHtml = "", bodyHtml, onBindButtons }) {
+        const grp = toolbarState.groups[groupKey] || DEFAULT_TOOLBAR_GROUPS[groupKey];
+        let bar = document.getElementById(barId);
+        if (!bar) {
+            bar = document.createElement("div");
+            bar.id = barId;
+            bar.className = "pfs-pos-mini-bar";
+            bar.dataset.group = groupKey;
+            document.body.appendChild(bar);
+        }
+        bar.style.display = "inline-flex";
+        bar.classList.toggle("pinned", Boolean(grp.pinned));
+        bar.classList.toggle("collapsed", Boolean(grp.collapsed));
+
+        bar.innerHTML = `
+            <span class="pfs-drag-handle" data-role="drag" title="${grp.pinned ? "مثبّت في مكانه (اضغط 📌 لفك التثبيت)" : `اسحب لتحريك ${groupLabel}`}">⠿</span>
+            ${dotHtml}
+            <button type="button" class="pfs-pos-btn-mini pfs-bar-group-toggle" data-role="collapse" title="${grp.collapsed ? `فتح ${groupLabel}` : `طي ${groupLabel}`}">
+                ${groupIcon} ${grp.collapsed ? `${escapeHtml(groupLabel)} ▸` : "▾"}
+            </button>
+            <div class="pfs-bar-group-body" style="${grp.collapsed ? "display:none;" : ""}">
+                ${bodyHtml}
+            </div>
+            <button type="button" class="pfs-pos-btn-mini ${grp.pinned ? "active" : ""}" data-role="pin" title="${grp.pinned ? `فك تثبيت ${groupLabel}` : `تثبيت ${groupLabel} في مكانه الحالي`}">
+                ${grp.pinned ? "📌" : "📍"}
+            </button>
+        `;
+
+        clampBarPosition(bar, groupKey);
+
+        const dragHandle = bar.querySelector('[data-role="drag"]');
+        let isDragging = false;
+        let offsetX = 0;
+        let offsetY = 0;
+
+        dragHandle.addEventListener("pointerdown", (e) => {
+            if (toolbarState.groups[groupKey].pinned) return;
+            isDragging = true;
+            const rect = bar.getBoundingClientRect();
+            offsetX = e.clientX - rect.left;
+            offsetY = e.clientY - rect.top;
+            dragHandle.setPointerCapture(e.pointerId);
+            e.preventDefault();
+        });
+
+        dragHandle.addEventListener("pointermove", (e) => {
+            if (!isDragging) return;
+            toolbarState.groups[groupKey].left = e.clientX - offsetX;
+            toolbarState.groups[groupKey].top = e.clientY - offsetY;
+            clampBarPosition(bar, groupKey);
+        });
+
+        const endDrag = async () => {
+            if (!isDragging) return;
+            isDragging = false;
+            const rect = bar.getBoundingClientRect();
+            toolbarState.groups[groupKey].left = Math.round(rect.left);
+            toolbarState.groups[groupKey].top = Math.round(rect.top);
+            await saveToolbarState();
+        };
+        dragHandle.addEventListener("pointerup", endDrag);
+        dragHandle.addEventListener("pointercancel", endDrag);
+
+        bar.querySelector('[data-role="collapse"]').addEventListener("click", async () => {
+            toolbarState.groups[groupKey].collapsed = !toolbarState.groups[groupKey].collapsed;
+            await saveToolbarState();
+            renderFloatingToolbar();
+        });
+
+        bar.querySelector('[data-role="pin"]').addEventListener("click", async () => {
+            const nextPin = !toolbarState.groups[groupKey].pinned;
+            toolbarState.groups[groupKey].pinned = nextPin;
+            const rect = bar.getBoundingClientRect();
+            toolbarState.groups[groupKey].left = Math.round(rect.left);
+            toolbarState.groups[groupKey].top = Math.round(rect.top);
+            await saveToolbarState();
+            renderFloatingToolbar();
+            showToast(nextPin ? `📌 تم تثبيت «${groupLabel}» في مكانه` : `📍 تم فك تثبيت «${groupLabel}»`);
+        });
+
+        if (typeof onBindButtons === "function") {
+            onBindButtons(bar);
+        }
     }
 
     function renderFloatingToolbar(ctxUpdate = null) {
@@ -951,16 +1077,20 @@
             return;
         }
 
-        let toolbar = document.getElementById("pfs-pos-toolbar");
-        let restoreTab = document.getElementById("pfs-pos-restore-tab");
+        const oldLegacy = document.getElementById("pfs-pos-toolbar");
+        if (oldLegacy) oldLegacy.remove();
 
+        let restoreTab = document.getElementById("pfs-pos-restore-tab");
         if (toolbarState.hidden) {
-            if (toolbar) toolbar.style.display = "none";
+            TOOLBAR_GROUP_IDS.forEach(gk => {
+                const el = document.getElementById(`pfs-pos-bar-${gk}`);
+                if (el) el.style.display = "none";
+            });
             if (!restoreTab) {
                 restoreTab = document.createElement("button");
                 restoreTab.id = "pfs-pos-restore-tab";
                 restoreTab.type = "button";
-                restoreTab.title = "إظهار شريط أدوات الصيدلية (Alt+Shift+P)";
+                restoreTab.title = "إظهار أشرطة الصيدلية (Alt+Shift+P)";
                 restoreTab.innerHTML = `<span class="pfs-pill-dot ${cachedToolbarContext.serverOnline ? "online" : "offline"}"></span><span>◀ الصيدلية</span>`;
                 restoreTab.addEventListener("click", async () => {
                     toolbarState.hidden = false;
@@ -971,25 +1101,17 @@
             } else {
                 restoreTab.style.display = "inline-flex";
             }
+            applyExtensionThemeToDom();
             return;
         }
 
         if (restoreTab) restoreTab.style.display = "none";
 
-        if (!toolbar) {
-            toolbar = document.createElement("div");
-            toolbar.id = "pfs-pos-toolbar";
-            document.body.appendChild(toolbar);
-        }
-
-        toolbar.style.display = "inline-flex";
-        toolbar.classList.toggle("pinned", Boolean(toolbarState.pinned));
-
         const dotClass = cachedToolbarContext.serverOnline ? "online" : "offline";
         const printDot = cachedToolbarContext.printerOnline ? "🖨️✓" : "🖨️✕";
         const upd = cachedToolbarContext.updateInfo;
         const updBtnHtml = (upd && upd.updateAvailable)
-            ? `<button type="button" class="pfs-pos-btn-mini warn" id="pfsBtnServerUpd" title="يتوفر تحديث جديد للسيرفر الموحّد (v${escapeHtml(upd.latestVersion)})">🔄 تحديث السيرفر</button>`
+            ? `<button type="button" class="pfs-pos-btn-mini warn" id="pfsBtnServerUpd" title="تحديث السيرفر (v${escapeHtml(upd.latestVersion)})">🔄 تحديث</button>`
             : "";
 
         const hasOpenDone = Boolean(cachedToolbarContext.activeOpening || cachedToolbarContext.activeSession);
@@ -1007,115 +1129,103 @@
             ? "المظهر: داكن (اضغط للتبديل إلى فاتح)"
             : "المظهر: حسب النظام (اضغط للتبديل إلى داكن)";
 
-        toolbar.innerHTML = `
-            <span class="pfs-drag-handle" id="pfsDragHandle" title="${toolbarState.pinned ? "مثبّت (اضغط 📌 لفك التثبيت)" : "اسحب لتحريك الشريط"}">⠿</span>
-            <span class="pfs-pill-dot ${dotClass}" title="حالة السيرفر الموحّد (${cachedToolbarContext.serverOnline ? "متصل" : "غير متصل"}) | الطابعة: ${printDot}"></span>
-            <button type="button" class="pfs-pos-btn-mini accent" id="pfsBtnLabels" title="طباعة ملصقات الأدوية بالباركود / GTIN">🏷️ ملصقات</button>
-            <button type="button" class="pfs-pos-btn-mini accent" id="pfsBtnPayments" title="تقرير المبيعات (اليوم / الشهر الحالي / الأشهر السابقة)">💳 المبيعات</button>
-            <button type="button" class="pfs-pos-btn-mini accent" id="pfsBtnMovement" title="حركة الأصناف باليوم، كارت صنف، ومزامنة DataSolu">📈 حركة الأصناف</button>
-            <button type="button" class="pfs-pos-btn-mini ${hasOpenDone ? "active" : ""}" id="pfsBtnOpenCash" title="${hasOpenDone ? "تم تسجيل عدّ الفتح للوردية الحالية" : "عدّ الكاش الافتتاحي"}">${hasOpenDone ? "💰 الفتح ✓" : "💰 الفتح"}</button>
-            <button type="button" class="pfs-pos-btn-mini ${hasCloseDone ? "active" : ""}" id="pfsBtnCloseCash" title="${hasCloseDone ? "تم تسجيل غلق اليوم" : "عدّ النقود وغلق الجلسات"}">${hasCloseDone ? "🔒 الغلق ✓" : "🔒 الغلق"}</button>
-            <button type="button" class="pfs-pos-btn-mini" id="pfsBtnExportExcel" title="سحب المنتجات وتصديرها إلى Excel">📊 Excel</button>
-            ${updBtnHtml}
-            <button type="button" class="pfs-pos-btn-mini ${extSettings.barcodeArabicFix ? "active" : ""}" id="pfsBtnBarcodeFix" title="${extSettings.barcodeArabicFix ? "تصحيح لغة الباركود مفعّل (عربي ← إنجليزي)" : "تصحيح لغة الباركود متوقف"}">🔤 EN</button>
-            <button type="button" class="pfs-pos-btn-mini" id="pfsBtnThemeCycle" title="${themeTitle}">${themeIcon}</button>
-            <button type="button" class="pfs-pos-btn-mini warn" id="pfsBtnQuickPause" title="إيقاف الإضافة مؤقتاً (يمكنك إعادة تشغيلها من أيقونة الإضافة)">⏻</button>
-            <button type="button" class="pfs-pos-btn-mini ${toolbarState.pinned ? "active" : ""}" id="pfsBtnPinBar" title="${toolbarState.pinned ? "فك تثبيت مكان الشريط" : "تثبيت مكان الشريط"}">${toolbarState.pinned ? "📌" : "📍"}</button>
-            <button type="button" class="pfs-pos-btn-mini" id="pfsBtnHideBar" title="إخفاء الشريط (Alt+Shift+P لإظهاره)">—</button>
-        `;
+        // 1) Group 1: الملصقات وفتح الشيفت وغلق الشيفت
+        renderMiniGroupBar({
+            groupKey: "ops",
+            barId: "pfs-pos-bar-ops",
+            groupLabel: "الملصقات والشيفت",
+            groupIcon: "🏷️",
+            bodyHtml: `
+                <button type="button" class="pfs-pos-btn-mini accent" id="pfsBtnLabels" title="طباعة ملصقات الأدوية بالباركود / GTIN">🏷️ ملصقات</button>
+                <button type="button" class="pfs-pos-btn-mini ${hasOpenDone ? "active" : ""}" id="pfsBtnOpenCash" title="عدّ الكاش الافتتاحي (فتح الشيفت)">${hasOpenDone ? "💰 الفتح ✓" : "💰 فتح"}</button>
+                <button type="button" class="pfs-pos-btn-mini ${hasCloseDone ? "active" : ""}" id="pfsBtnCloseCash" title="عدّ النقود وتسوية غلق الشيفت (في نظام الصيدلية)">${hasCloseDone ? "🔒 الغلق ✓" : "🔒 غلق"}</button>
+            `,
+            onBindButtons: (bar) => {
+                bar.querySelector("#pfsBtnLabels").addEventListener("click", () => openLabelPrinterModal());
+                bar.querySelector("#pfsBtnOpenCash").addEventListener("click", () => openOpeningModal(true));
+                bar.querySelector("#pfsBtnCloseCash").addEventListener("click", () => openClosingModal());
+            }
+        });
+
+        // 2) Group 2: المبيعات وحركة الأصناف والإكسيل
+        renderMiniGroupBar({
+            groupKey: "analytics",
+            barId: "pfs-pos-bar-analytics",
+            groupLabel: "المبيعات والأصناف",
+            groupIcon: "📊",
+            bodyHtml: `
+                <button type="button" class="pfs-pos-btn-mini accent" id="pfsBtnPayments" title="تقرير المبيعات (اليوم / الشهر / الفترات)">💳 المبيعات</button>
+                <button type="button" class="pfs-pos-btn-mini accent" id="pfsBtnMovement" title="حركة الأصناف باليوم ومزامنة DataSolu">📈 حركة الأصناف</button>
+                <button type="button" class="pfs-pos-btn-mini" id="pfsBtnExportExcel" title="تصدير المنتجات إلى Excel">📊 Excel</button>
+            `,
+            onBindButtons: (bar) => {
+                bar.querySelector("#pfsBtnPayments").addEventListener("click", () => openDailyPaymentsModal());
+                bar.querySelector("#pfsBtnMovement").addEventListener("click", () => openItemMovementAndSyncModal());
+                bar.querySelector("#pfsBtnExportExcel").addEventListener("click", () => openProductExportModal());
+            }
+        });
+
+        // 3) Group 3: الباقي (السيرفر، اللغة، الثيم، الإيقاف، الإخفاء)
+        renderMiniGroupBar({
+            groupKey: "tools",
+            barId: "pfs-pos-bar-tools",
+            groupLabel: "التحكم",
+            groupIcon: "⚙️",
+            dotHtml: `<span class="pfs-pill-dot ${dotClass}" title="السيرفر (${cachedToolbarContext.serverOnline ? "متصل" : "مغلق"}) | الطابعة: ${printDot}"></span>`,
+            bodyHtml: `
+                ${updBtnHtml}
+                <button type="button" class="pfs-pos-btn-mini ${extSettings.barcodeArabicFix ? "active" : ""}" id="pfsBtnBarcodeFix" title="تصحيح لغة الباركود (عربي ← إنجليزي)">🔤 EN</button>
+                <button type="button" class="pfs-pos-btn-mini" id="pfsBtnThemeCycle" title="${themeTitle}">${themeIcon}</button>
+                <button type="button" class="pfs-pos-btn-mini warn" id="pfsBtnQuickPause" title="إيقاف الإضافة مؤقتاً">⏻</button>
+                <button type="button" class="pfs-pos-btn-mini" id="pfsBtnHideBar" title="إخفاء الأشرطة مؤقتاً (Alt+Shift+P)">—</button>
+            `,
+            onBindButtons: (bar) => {
+                const updBtn = bar.querySelector("#pfsBtnServerUpd");
+                if (updBtn) {
+                    updBtn.addEventListener("click", () => {
+                        window.open((upd && upd.downloadUrl) || "https://deposit-rust-three.vercel.app/downloads/Pharmacy_Local_Server.bat", "_blank");
+                    });
+                }
+                bar.querySelector("#pfsBtnBarcodeFix").addEventListener("click", async () => {
+                    extSettings.barcodeArabicFix = !extSettings.barcodeArabicFix;
+                    await sendBgMessage("SAVE_SETTINGS", { barcodeArabicFix: extSettings.barcodeArabicFix });
+                    renderFloatingToolbar();
+                    showToast(extSettings.barcodeArabicFix
+                        ? "🔤 تم تفعيل تصحيح لغة الباركود تلقائياً (عربي ← إنجليزي)"
+                        : "تم إيقاف التصحيح التلقائي للباركود");
+                });
+                bar.querySelector("#pfsBtnThemeCycle").addEventListener("click", async () => {
+                    const order = ["dark", "light", "system"];
+                    const idx = order.indexOf(extSettings.themeMode);
+                    const next = order[(idx + 1) % order.length];
+                    extSettings.themeMode = next;
+                    applyExtensionThemeToDom();
+                    await sendBgMessage("SAVE_SETTINGS", { themeMode: next });
+                    renderFloatingToolbar();
+                    showToast(next === "light" ? "☀️ المظهر: الوضع الفاتح" : (next === "dark" ? "🌙 المظهر: الوضع الداكن" : "💻 المظهر: حسب إعداد النظام"));
+                });
+                bar.querySelector("#pfsBtnQuickPause").addEventListener("click", async () => {
+                    await sendBgMessage("SAVE_SETTINGS", { extensionEnabled: false });
+                    applyExtensionEnabledState(false);
+                    showToast("⏸️ تم إيقاف الإضافة مؤقتاً — يمكنك تشغيلها من أيقونة الإضافة بالأعلى");
+                });
+                bar.querySelector("#pfsBtnHideBar").addEventListener("click", async () => {
+                    toolbarState.hidden = true;
+                    await saveToolbarState();
+                    renderFloatingToolbar();
+                });
+            }
+        });
+
         applyExtensionThemeToDom();
-
-        if (toolbarState.left !== null && toolbarState.top !== null) {
-            clampToolbarPosition(toolbar);
-        }
-
-        const dragHandle = toolbar.querySelector("#pfsDragHandle");
-        let isDragging = false;
-        let offsetX = 0;
-        let offsetY = 0;
-
-        dragHandle.addEventListener("pointerdown", (e) => {
-            if (toolbarState.pinned) return;
-            isDragging = true;
-            const rect = toolbar.getBoundingClientRect();
-            offsetX = e.clientX - rect.left;
-            offsetY = e.clientY - rect.top;
-            dragHandle.setPointerCapture(e.pointerId);
-            e.preventDefault();
-        });
-
-        dragHandle.addEventListener("pointermove", (e) => {
-            if (!isDragging) return;
-            toolbarState.left = e.clientX - offsetX;
-            toolbarState.top = e.clientY - offsetY;
-            clampToolbarPosition(toolbar);
-        });
-
-        const endDrag = async () => {
-            if (!isDragging) return;
-            isDragging = false;
-            const rect = toolbar.getBoundingClientRect();
-            toolbarState.left = rect.left;
-            toolbarState.top = rect.top;
-            await saveToolbarState();
-        };
-        dragHandle.addEventListener("pointerup", endDrag);
-        dragHandle.addEventListener("pointercancel", endDrag);
-
-        toolbar.querySelector("#pfsBtnLabels").addEventListener("click", () => openLabelPrinterModal());
-        toolbar.querySelector("#pfsBtnPayments").addEventListener("click", () => openDailyPaymentsModal());
-        toolbar.querySelector("#pfsBtnMovement").addEventListener("click", () => openItemMovementAndSyncModal());
-        toolbar.querySelector("#pfsBtnOpenCash").addEventListener("click", () => openOpeningModal(true));
-        toolbar.querySelector("#pfsBtnCloseCash").addEventListener("click", () => openClosingModal(null));
-        toolbar.querySelector("#pfsBtnExportExcel").addEventListener("click", () => openProductExportModal());
-        const updBtn = toolbar.querySelector("#pfsBtnServerUpd");
-        if (updBtn) {
-            updBtn.addEventListener("click", () => {
-                window.open((upd && upd.downloadUrl) || "https://deposit-rust-three.vercel.app/downloads/Pharmacy_Local_Server.bat", "_blank");
-            });
-        }
-        toolbar.querySelector("#pfsBtnBarcodeFix").addEventListener("click", async () => {
-            extSettings.barcodeArabicFix = !extSettings.barcodeArabicFix;
-            await sendBgMessage("SAVE_SETTINGS", { barcodeArabicFix: extSettings.barcodeArabicFix });
-            renderFloatingToolbar();
-            showToast(extSettings.barcodeArabicFix
-                ? "🔤 تم تفعيل تصحيح لغة الباركود تلقائياً (عربي ← إنجليزي)"
-                : "تم إيقاف التصحيح التلقائي للباركود");
-        });
-        toolbar.querySelector("#pfsBtnThemeCycle").addEventListener("click", async () => {
-            const order = ["dark", "light", "system"];
-            const idx = order.indexOf(extSettings.themeMode);
-            const next = order[(idx + 1) % order.length];
-            extSettings.themeMode = next;
-            applyExtensionThemeToDom();
-            await sendBgMessage("SAVE_SETTINGS", { themeMode: next });
-            renderFloatingToolbar();
-            showToast(next === "light" ? "☀️ المظهر: الوضع الفاتح" : (next === "dark" ? "🌙 المظهر: الوضع الداكن" : "💻 المظهر: حسب إعداد النظام"));
-        });
-        toolbar.querySelector("#pfsBtnQuickPause").addEventListener("click", async () => {
-            await sendBgMessage("SAVE_SETTINGS", { extensionEnabled: false });
-            applyExtensionEnabledState(false);
-            showToast("⏸️ تم إيقاف الإضافة مؤقتاً — يمكنك تشغيلها من أيقونة الإضافة بالأعلى");
-        });
-        toolbar.querySelector("#pfsBtnPinBar").addEventListener("click", async () => {
-            toolbarState.pinned = !toolbarState.pinned;
-            const rect = toolbar.getBoundingClientRect();
-            toolbarState.left = rect.left;
-            toolbarState.top = rect.top;
-            await saveToolbarState();
-            renderFloatingToolbar();
-            showToast(toolbarState.pinned ? "📌 تم تثبيت مكان الشريط" : "📍 تم فك تثبيت الشريط — يمكنك تحريكه الآن");
-        });
-        toolbar.querySelector("#pfsBtnHideBar").addEventListener("click", async () => {
-            toolbarState.hidden = true;
-            await saveToolbarState();
-            renderFloatingToolbar();
-        });
     }
 
     window.addEventListener("resize", () => {
-        const tb = document.getElementById("pfs-pos-toolbar");
-        if (tb && !toolbarState.hidden) clampToolbarPosition(tb);
+        if (toolbarState.hidden) return;
+        TOOLBAR_GROUP_IDS.forEach(gk => {
+            const el = document.getElementById(`pfs-pos-bar-${gk}`);
+            if (el) clampBarPosition(el, gk);
+        });
     });
 
     window.addEventListener("keydown", async (e) => {
@@ -5832,11 +5942,10 @@
         });
     }
 
-    async function openClosingModal(closeButtonEl = null) {
+    async function openClosingModal() {
         if (currentModalType === "closing") return;
         closeActiveModal();
         currentModalType = "closing";
-        pendingCloseButton = closeButtonEl;
 
         const nowDate = getLocalDateStr();
         const nowTime = getLocalTimeStr();
@@ -5853,19 +5962,10 @@
             activeOpening,
             todayClosingRecon: todayClosing,
             posLockMode: lockMode,
-            autoPromptClose: ctx.autoPromptClose !== false,
             currencySymbol: currency
         });
 
         if (lockMode === "daily" && todayClosing && todayClosing.date === nowDate) {
-            if (closeButtonEl && document.contains(closeButtonEl)) {
-                pendingCloseButton = null;
-                currentModalType = null;
-                showToast("🔒 تم تسجيل تسوية غلق اليوم مسبقاً — تم إغلاق جلسة جوليب مباشرة");
-                bypassCloseUntil = Date.now() + 3500;
-                closeButtonEl.click();
-                return;
-            }
             renderLockedStatusModal({
                 title: "🔒 تم تسجيل غلق اليوم مسبقاً",
                 subtitle: "وضع «مرة واحدة يومياً» يمنع تكرار عدّ الغلق عند فتح/إغلاق نقطة البيع أكثر من مرة",
@@ -5885,14 +5985,6 @@
         let sessions = Array.isArray(sessionsBundle.sessions) ? sessionsBundle.sessions : [];
 
         if (lockMode === "shift" && !activeOpening && todayClosing && sessions.length > 0 && !sessions.some(s => s.defaultChecked)) {
-            if (closeButtonEl && document.contains(closeButtonEl)) {
-                pendingCloseButton = null;
-                currentModalType = null;
-                showToast("🔒 كل الجلسات الحالية مسوّاة مسبقاً — تم إغلاق جلسة جوليب مباشرة");
-                bypassCloseUntil = Date.now() + 3500;
-                closeButtonEl.click();
-                return;
-            }
             renderLockedStatusModal({
                 title: "🔒 لا توجد جلسات جديدة غير مسوّاة",
                 subtitle: "وضع «مرة واحدة لكل وردية» مفعّل — تم تسوية الجلسات السابقة بالفعل",
@@ -5995,14 +6087,9 @@
 
                 <div class="pfs-pos-actions">
                     <button type="button" class="pfs-pos-btn pfs-pos-btn-primary" id="pfsSaveAndCloseBtn">
-                        ${pendingCloseButton ? "💾 حفظ التسوية وإغلاق جلسة جوليب" : "💾 حفظ التسوية في نظام الصيدلية"}
+                        💾 حفظ التسوية في نظام الصيدلية
                     </button>
-                    ${pendingCloseButton ? `
-                    <button type="button" class="pfs-pos-btn pfs-pos-btn-secondary" id="pfsSaveOnlyBtn">حفظ في النظام فقط</button>
-                    <button type="button" class="pfs-pos-btn pfs-pos-btn-warn" id="pfsBypassCloseBtn">إغلاق جوليب بدون حفظ</button>
-                    ` : `
                     <button type="button" class="pfs-pos-btn pfs-pos-btn-secondary" id="pfsCancelCloseBtn">إلغاء</button>
-                    `}
                 </div>
             </div>
         `;
@@ -6240,8 +6327,6 @@
             }
 
             showToast("✅ تم حفظ تسوية الكاش بنجاح في نظام الصيدلية المالي");
-            const targetBtn = pendingCloseButton;
-            pendingCloseButton = null;
             closeActiveModal();
             renderFloatingToolbar({
                 serverOnline: true,
@@ -6249,92 +6334,18 @@
                 activeOpening: null,
                 todayClosingRecon: saveRes.recon || { date: nowDate, time: nowTime }
             });
-
-            if (triggerJulebClose && targetBtn && document.contains(targetBtn)) {
-                bypassCloseUntil = Date.now() + 3500;
-                targetBtn.click();
-            }
         };
 
-        overlay.querySelector("#pfsModalDismiss").addEventListener("click", () => {
-            pendingCloseButton = null;
-            closeActiveModal();
-        });
+        overlay.querySelector("#pfsModalDismiss").addEventListener("click", closeActiveModal);
 
         const cancelBtn = overlay.querySelector("#pfsCancelCloseBtn");
         if (cancelBtn) {
-            cancelBtn.addEventListener("click", () => {
-                pendingCloseButton = null;
-                closeActiveModal();
-            });
+            cancelBtn.addEventListener("click", closeActiveModal);
         }
 
         overlay.querySelector("#pfsSaveAndCloseBtn").addEventListener("click", () => {
-            executeSave(Boolean(pendingCloseButton));
+            executeSave(false);
         });
-
-        const saveOnlyBtn = overlay.querySelector("#pfsSaveOnlyBtn");
-        if (saveOnlyBtn) {
-            saveOnlyBtn.addEventListener("click", () => executeSave(false));
-        }
-
-        const bypassBtn = overlay.querySelector("#pfsBypassCloseBtn");
-        if (bypassBtn) {
-            bypassBtn.addEventListener("click", () => {
-                const targetBtn = pendingCloseButton;
-                pendingCloseButton = null;
-                closeActiveModal();
-                if (targetBtn && document.contains(targetBtn)) {
-                    bypassCloseUntil = Date.now() + 3500;
-                    targetBtn.click();
-                }
-            });
-        }
-    }
-
-    function isCloseSessionTrigger(el) {
-        if (!el) return false;
-        const nameAttr = (el.getAttribute("name") || "").toLowerCase();
-        if (nameAttr === "action_pos_session_closing_control" || nameAttr === "action_pos_session_validate") {
-            return true;
-        }
-        const rawText = (el.innerText || el.textContent || el.value || "").replace(/\s+/g, " ").trim();
-        if (!rawText || rawText.length > 90) return false;
-
-        if (/validate\s*(and|&)\s*close\s*session/i.test(rawText)) return true;
-        if (/validate\s*closing\s*(&|and)?\s*post\s*entries/i.test(rawText)) return true;
-        if (/تأكيد\s*وإغلاق\s*الجلسة/.test(rawText)) return true;
-        if (/اعتماد\s*الإغلاق|ترحيل\s*القيود/.test(rawText)) return true;
-        return false;
-    }
-
-    function onDocumentClickCapture(e) {
-        if (extSettings.extensionEnabled === false) return;
-        if (Date.now() < bypassCloseUntil) return;
-        if (cachedToolbarContext && cachedToolbarContext.autoPromptClose === false) return;
-        const target = e.target;
-        if (!target || typeof target.closest !== "function") return;
-        if (target.closest("#pfs-pos-overlay") || target.closest("#pfs-pos-toolbar") || target.closest("#pfs-pos-restore-tab") || target.closest("#pfs-scan-banner")) return;
-
-        const clickable = target.closest("button, [role='button'], .button, .btn, a, input[type='submit']");
-        if (!clickable || !isCloseSessionTrigger(clickable)) return;
-
-        if (
-            cachedToolbarContext &&
-            cachedToolbarContext.posLockMode === "daily" &&
-            cachedToolbarContext.todayClosingRecon &&
-            cachedToolbarContext.todayClosingRecon.date === getLocalDateStr()
-        ) {
-            showToast("🔒 تم تسجيل تسوية غلق اليوم مسبقاً — إغلاق جلسة جوليب مباشرة");
-            return;
-        }
-
-        e.preventDefault();
-        e.stopPropagation();
-        if (typeof e.stopImmediatePropagation === "function") {
-            e.stopImmediatePropagation();
-        }
-        openClosingModal(clickable);
     }
 
     async function handleRouteCheck(forceCheck = false) {
@@ -6357,12 +6368,11 @@
             activeOpening: ctx.activeOpening || ctx.activeSession || null,
             todayClosingRecon: ctx.todayClosingRecon || null,
             posLockMode: ctx.posLockMode || "daily",
-            autoPromptClose: ctx.autoPromptClose !== false,
             currencySymbol: ctx.currencySymbol || "ج.م",
             updateInfo: (updateInfo && updateInfo.ok) ? updateInfo : null
         });
 
-        if (isPosUiRoute()) {
+        if (extSettings.autoPromptOpen && isPosUiRoute()) {
             setTimeout(() => {
                 openOpeningModal(false);
             }, 1400);
@@ -6370,17 +6380,6 @@
     }
 
     function hookSpaNavigation() {
-        const wrap = (fnName) => {
-            const orig = history[fnName];
-            if (typeof orig !== "function") return;
-            history[fnName] = function(...args) {
-                const res = orig.apply(this, args);
-                setTimeout(() => handleRouteCheck(false), 300);
-                return res;
-            };
-        };
-        wrap("pushState");
-        wrap("replaceState");
         window.addEventListener("popstate", () => setTimeout(() => handleRouteCheck(false), 300));
         window.addEventListener("hashchange", () => setTimeout(() => handleRouteCheck(false), 300));
     }
@@ -6390,6 +6389,8 @@
         if (msg.type === "PFS_SETTINGS_UPDATED" && msg.settings) {
             extSettings.barcodeArabicFix = msg.settings.barcodeArabicFix !== false;
             extSettings.themeMode = ["dark", "light", "system"].includes(msg.settings.themeMode) ? msg.settings.themeMode : "system";
+            extSettings.autoPromptOpen = msg.settings.autoPromptOpen === true;
+            extSettings.autoBackgroundSync = msg.settings.autoBackgroundSync === true;
             applyExtensionThemeToDom();
             applyExtensionEnabledState(msg.settings.extensionEnabled !== false);
             if (extSettings.extensionEnabled) renderFloatingToolbar();
@@ -6415,7 +6416,7 @@
             openOpeningModal(true);
             sendResponse({ ok: true });
         } else if (msg.type === "TRIGGER_CLOSE_MODAL") {
-            openClosingModal(null);
+            openClosingModal();
             sendResponse({ ok: true });
         } else if (msg.type === "TRIGGER_LABEL_MODAL") {
             openLabelPrinterModal();
@@ -6433,11 +6434,22 @@
             toolbarState.hidden = !toolbarState.hidden;
             saveToolbarState().then(() => renderFloatingToolbar());
             sendResponse({ ok: true, hidden: toolbarState.hidden });
+        } else if (msg.type === "RESET_TOOLBAR_POSITIONS") {
+            toolbarState = {
+                hidden: false,
+                groups: {
+                    ops: { ...DEFAULT_TOOLBAR_GROUPS.ops },
+                    analytics: { ...DEFAULT_TOOLBAR_GROUPS.analytics },
+                    tools: { ...DEFAULT_TOOLBAR_GROUPS.tools }
+                }
+            };
+            saveToolbarState().then(() => renderFloatingToolbar());
+            sendResponse({ ok: true });
         }
     });
 
     async function scheduleAutoAnalyticsSync() {
-        if (extSettings.extensionEnabled === false || isLoginPage()) return;
+        if (extSettings.extensionEnabled === false || extSettings.autoBackgroundSync !== true || isLoginPage()) return;
         try {
             const meta = await sendBgMessage("GET_ANALYTICS_SNAPSHOT", { metaOnly: true });
             const lastAt = (meta && meta.updatedAt) ? Number(meta.updatedAt) : 0;
@@ -6467,6 +6479,8 @@
                     const st = changes.pfsSettings.newValue || {};
                     extSettings.barcodeArabicFix = st.barcodeArabicFix !== false;
                     extSettings.themeMode = ["dark", "light", "system"].includes(st.themeMode) ? st.themeMode : "system";
+                    extSettings.autoPromptOpen = st.autoPromptOpen === true;
+                    extSettings.autoBackgroundSync = st.autoBackgroundSync === true;
                     applyExtensionThemeToDom();
                     applyExtensionEnabledState(st.extensionEnabled !== false);
                     if (extSettings.extensionEnabled) renderFloatingToolbar();
@@ -6474,7 +6488,6 @@
             }
         } catch (_) {}
 
-        document.addEventListener("click", onDocumentClickCapture, true);
         setupPassiveBarcodeListener();
         hookSpaNavigation();
         if (extSettings.extensionEnabled) {
