@@ -14,7 +14,7 @@ $ErrorActionPreference = "Continue"
 try { [Console]::OutputEncoding = [System.Text.Encoding]::UTF8 } catch {}
 
 $serverId = "pharmacy-unified-server"
-$serverVersion = "3.4.0"
+$serverVersion = "3.5.0"
 $syncPort = if ($env:PFS_PORT_SYNC) { [int]$env:PFS_PORT_SYNC } else { 8080 }
 $printPort = if ($env:PFS_PORT_PRINT) { [int]$env:PFS_PORT_PRINT } else { 9123 }
 $versionManifestUrls = @(
@@ -718,7 +718,7 @@ $openLabelItem = New-Object System.Windows.Forms.ToolStripMenuItem("Open Label P
 $openLabelItem.add_Click({ Start-Process "https://label.ahesolu.com" })
 [void]$contextMenu.Items.Add($openLabelItem)
 
-$openDataSoluItem = New-Object System.Windows.Forms.ToolStripMenuItem("Open DataSolu Analytics Site")
+$openDataSoluItem = New-Object System.Windows.Forms.ToolStripMenuItem("Open PharPlus Pharmacy Site")
 $openDataSoluItem.add_Click({ Start-Process "https://data.ahesolu.com" })
 [void]$contextMenu.Items.Add($openDataSoluItem)
 

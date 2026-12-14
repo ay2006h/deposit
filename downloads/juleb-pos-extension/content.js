@@ -4799,16 +4799,17 @@
                 }
             }
 
-            onProgress(80, "جاري سحب بيانات الأصناف والأسعار والتكلفة...");
+            onProgress(80, "جاري سحب بيانات الأصناف والأسعار والتكلفة والـ GTIN...");
             const allProductIdsSet = new Set();
-            quantMap.forEach((q, pid) => { if (q && (q.onHand > 0 || q.available > 0)) allProductIdsSet.add(pid); });
+            quantMap.forEach((q, pid) => { if (q && (q.onHand !== 0 || q.available !== 0)) allProductIdsSet.add(pid); });
             dailySalesMap.forEach(s => allProductIdsSet.add(s.p));
             receiptMap.forEach((_, pid) => allProductIdsSet.add(pid));
 
             const allProductIds = Array.from(allProductIdsSet);
             const productDetailMap = new Map();
+            const tmplToProdMap = new Map();
             let costAllowed = true;
-            const wantedProdFields = ["id", "name", "default_code", "barcode", "categ_id", "lst_price", "create_date", "type", "detailed_type", "is_storable", ...prodMeta.costFields, ...prodMeta.gtinPrimaryFields];
+            const wantedProdFields = ["id", "name", "default_code", "barcode", "product_tmpl_id", "categ_id", "lst_price", "create_date", "type", "detailed_type", "is_storable", ...prodMeta.costFields, ...prodMeta.gtinFields];
             let prodFields = wantedProdFields.filter((f, idx, arr) => (f === "id" || f === "name" || prodMeta.allKeys.has(f)) && arr.indexOf(f) === idx);
             const rpcCtx = {};
             if (branch.warehouseId) rpcCtx.warehouse = branch.warehouseId;
@@ -4827,8 +4828,33 @@
                     }
                 }
                 if (Array.isArray(rows)) {
-                    rows.forEach(p => productDetailMap.set(p.id, p));
+                    rows.forEach(p => {
+                        productDetailMap.set(p.id, p);
+                        const tid = Array.isArray(p.product_tmpl_id) ? p.product_tmpl_id[0] : p.product_tmpl_id;
+                        if (tid) {
+                            if (!tmplToProdMap.has(tid)) tmplToProdMap.set(tid, []);
+                            tmplToProdMap.get(tid).push(p.id);
+                        }
+                    });
                 }
+            }
+
+            const extraBarcodeMap = new Map();
+            for (let i = 0; i < allProductIds.length; i += 400) {
+                const chunk = allProductIds.slice(i, i + 400);
+                const chunkTmplMap = new Map();
+                chunk.forEach(pid => {
+                    const p = productDetailMap.get(pid);
+                    const tid = p ? (Array.isArray(p.product_tmpl_id) ? p.product_tmpl_id[0] : p.product_tmpl_id) : null;
+                    if (tid) {
+                        if (!chunkTmplMap.has(tid)) chunkTmplMap.set(tid, []);
+                        chunkTmplMap.get(tid).push(pid);
+                    }
+                });
+                try {
+                    const partMap = await fetchExtraBarcodesForProducts(chunk, chunkTmplMap, prodMeta);
+                    partMap.forEach((codes, pid) => extraBarcodeMap.set(pid, codes));
+                } catch (_) {}
             }
 
             onProgress(92, "جاري تجهيز الحزمة وإرسالها للسيرفر المحلي...");
@@ -4838,12 +4864,13 @@
                 const p = productDetailMap.get(pid) || {};
                 const q = quantMap.get(pid) || { onHand: 0, available: 0 };
                 const rec = receiptMap.get(pid) || null;
-                let gtinVal = "";
-                for (const gf of prodMeta.gtinPrimaryFields) {
-                    const clean = sanitizeBarcodeOrGtin(p[gf]);
-                    if (clean) { gtinVal = clean; break; }
-                }
-                const barcode = sanitizeBarcodeOrGtin(p.barcode) || gtinVal || "";
+                const extraCodes = extraBarcodeMap.get(pid) || [];
+                const resolvedCodes = resolveProductBarcodeAndGtin(p, extraCodes, prodMeta);
+                const barcode = resolvedCodes.barcode || "";
+                const gtinVal = resolvedCodes.gtin || "";
+                const extraList = resolvedCodes.extraBarcodes
+                    ? resolvedCodes.extraBarcodes.split("|").map(s => s.trim()).filter(Boolean)
+                    : [];
                 const resolvedName = p.name || productNameHintMap.get(pid) || `صنف #${pid}`;
                 if (!isRealInventoryProduct({ ...p, name: resolvedName }, { requireCode: false, resolvedBarcode: barcode, resolvedGtin: gtinVal })) {
                     return;
@@ -4867,6 +4894,8 @@
                     name: resolvedName,
                     code: p.default_code && typeof p.default_code === "string" ? p.default_code : "",
                     barcode,
+                    gtin: gtinVal,
+                    extraBarcodes: extraList,
                     category: catName || "عام",
                     salePrice: p.lst_price !== undefined ? Number(p.lst_price) || 0 : 0,
                     costPrice: Math.round(costVal * 100) / 100,
@@ -4932,6 +4961,135 @@
             return await analyticsSyncInFlight;
         } finally {
             analyticsSyncInFlight = null;
+        }
+    }
+
+    async function lookupProductByBarcodeInJuleb(payload = {}) {
+        try {
+            if (isLoginPage()) {
+                return { ok: false, error: "يجب تسجيل الدخول في جوليب أولاً." };
+            }
+            const rawInput = String(payload.code || "").trim();
+            if (!rawInput) return { ok: false, error: "الباركود فارغ" };
+
+            const parsed = parseGs1OrBarcode(rawInput);
+            const baseCode = (parsed && parsed.gtin) ? parsed.gtin : sanitizeBarcodeOrGtin(rawInput) || rawInput;
+            const candidatesSet = new Set([rawInput, baseCode]);
+            if (/^\d{13}$/.test(baseCode)) candidatesSet.add("0" + baseCode);
+            if (/^0\d{13}$/.test(baseCode)) candidatesSet.add(baseCode.slice(1));
+            const candidates = Array.from(candidatesSet).filter(Boolean);
+
+            const [branch, prodMeta] = await Promise.all([detectActiveBranchInfo(), getProductModelMeta()]);
+            const searchFields = ["barcode", "default_code", ...prodMeta.gtinFields].filter((f, i, a) =>
+                (f === "barcode" || f === "default_code" || prodMeta.allKeys.has(f)) && a.indexOf(f) === i
+            );
+
+            const wantedFields = ["id", "name", "default_code", "barcode", "product_tmpl_id", "categ_id", "lst_price", "type", "detailed_type", "is_storable", ...prodMeta.costFields, ...prodMeta.gtinFields]
+                .filter((f, i, a) => (f === "id" || f === "name" || prodMeta.allKeys.has(f)) && a.indexOf(f) === i);
+
+            const rpcCtx = {};
+            if (branch.warehouseId) rpcCtx.warehouse = branch.warehouseId;
+            if (branch.locationId) rpcCtx.location = branch.locationId;
+
+            let matched = [];
+            if (searchFields.length > 0) {
+                const domain = [];
+                for (let i = 0; i < searchFields.length - 1; i++) domain.push("|");
+                searchFields.forEach(sf => domain.push([sf, "in", candidates]));
+                try {
+                    matched = await odooCallKw("product.product", "search_read", [domain], {
+                        fields: wantedFields,
+                        limit: 5,
+                        context: rpcCtx
+                    });
+                } catch (err) {
+                    const safeFields = wantedFields.filter(f => !prodMeta.costFields.includes(f));
+                    matched = await odooCallKw("product.product", "search_read", [domain], {
+                        fields: safeFields,
+                        limit: 5,
+                        context: rpcCtx
+                    }).catch(() => []);
+                }
+            }
+
+            if (!Array.isArray(matched) || matched.length === 0) {
+                try {
+                    const packRows = await odooCallKw("product.packaging", "search_read", [
+                        [["barcode", "in", candidates]]
+                    ], { fields: ["product_id", "barcode"], limit: 5 });
+                    const packPids = (packRows || []).map(r => Array.isArray(r.product_id) ? r.product_id[0] : r.product_id).filter(Boolean);
+                    if (packPids.length > 0) {
+                        matched = await odooCallKw("product.product", "read", [packPids], {
+                            fields: wantedFields.filter(f => !prodMeta.costFields.includes(f)),
+                            context: rpcCtx
+                        }).catch(() => []);
+                    }
+                } catch (_) {}
+            }
+
+            if (!Array.isArray(matched) || matched.length === 0) {
+                return { ok: true, notFound: true, parsedCode: baseCode };
+            }
+
+            const prod = matched[0];
+            let onHand = 0;
+            let available = 0;
+            if (branch.locationId) {
+                try {
+                    const quants = await odooCallKw("stock.quant", "read_group", [
+                        [["product_id", "=", prod.id], ["location_id", "child_of", branch.locationId], ["location_id.usage", "=", "internal"]],
+                        ["product_id", "quantity", "reserved_quantity"],
+                        ["product_id"]
+                    ], { lazy: false });
+                    if (Array.isArray(quants) && quants[0]) {
+                        onHand = roundQty(quants[0].quantity);
+                        available = roundQty(onHand - roundQty(quants[0].reserved_quantity));
+                    }
+                } catch (_) {}
+            }
+
+            let costVal = 0;
+            for (const cf of prodMeta.costFields) {
+                if (prod[cf] !== undefined && prod[cf] !== null && prod[cf] !== false) {
+                    costVal = Number(prod[cf]) || 0;
+                    break;
+                }
+            }
+
+            let extraCodes = [];
+            try {
+                const tmplMap = new Map();
+                const tid = Array.isArray(prod.product_tmpl_id) ? prod.product_tmpl_id[0] : prod.product_tmpl_id;
+                if (tid) tmplMap.set(tid, [prod.id]);
+                const exMap = await fetchExtraBarcodesForProducts([prod.id], tmplMap, prodMeta);
+                extraCodes = exMap.get(prod.id) || [];
+            } catch (_) {}
+
+            const resolvedCodes = resolveProductBarcodeAndGtin(prod, extraCodes, prodMeta);
+            const extraList = resolvedCodes.extraBarcodes
+                ? resolvedCodes.extraBarcodes.split("|").map(s => s.trim()).filter(Boolean)
+                : [];
+
+            return {
+                ok: true,
+                notFound: false,
+                parsedCode: baseCode,
+                product: {
+                    id: prod.id,
+                    name: prod.name || `صنف #${prod.id}`,
+                    code: prod.default_code && typeof prod.default_code === "string" ? prod.default_code : "",
+                    barcode: resolvedCodes.barcode || baseCode,
+                    gtin: resolvedCodes.gtin || "",
+                    extraBarcodes: extraList,
+                    category: Array.isArray(prod.categ_id) ? prod.categ_id[1] : "عام",
+                    salePrice: prod.lst_price !== undefined ? Number(prod.lst_price) || 0 : 0,
+                    costPrice: Math.round(costVal * 100) / 100,
+                    onHand,
+                    available
+                }
+            };
+        } catch (err) {
+            return { ok: false, error: err && err.message ? err.message : String(err) };
         }
     }
 
@@ -6404,6 +6562,11 @@
             return true;
         } else if (msg.type === "FETCH_ITEM_MOVEMENT_CARD") {
             fetchSingleItemMovementCard(msg.payload || {})
+                .then(res => sendResponse(res))
+                .catch(err => sendResponse({ ok: false, error: err && err.message ? err.message : String(err) }));
+            return true;
+        } else if (msg.type === "LOOKUP_BARCODE_IN_JULEB") {
+            lookupProductByBarcodeInJuleb(msg.payload || {})
                 .then(res => sendResponse(res))
                 .catch(err => sendResponse({ ok: false, error: err && err.message ? err.message : String(err) }));
             return true;

@@ -1341,6 +1341,18 @@ async function handleRequestJulebItemCard(payload = {}) {
     return await sendTabMessage(tab.id, { type: "FETCH_ITEM_MOVEMENT_CARD", payload });
 }
 
+async function handleRequestJulebLookupBarcode(payload = {}) {
+    const tab = await findJulebTab();
+    if (!tab) {
+        return {
+            ok: false,
+            julebTabOpen: false,
+            error: "افتح تبويب جوليب للبحث عن الباركود في كامل الكتالوج."
+        };
+    }
+    return await sendTabMessage(tab.id, { type: "LOOKUP_BARCODE_IN_JULEB", payload });
+}
+
 chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     (async () => {
         if (!msg || !msg.type) {
@@ -1395,6 +1407,9 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
                 break;
             case "REQUEST_JULEB_ITEM_CARD":
                 sendResponse(await handleRequestJulebItemCard(msg.payload || {}));
+                break;
+            case "REQUEST_JULEB_LOOKUP_BARCODE":
+                sendResponse(await handleRequestJulebLookupBarcode(msg.payload || {}));
                 break;
             default:
                 sendResponse({ ok: false, error: `Unknown message type: ${msg.type}` });

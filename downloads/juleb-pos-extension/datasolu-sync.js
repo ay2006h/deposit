@@ -60,6 +60,13 @@
                 } else {
                     response = await sendBg("REQUEST_JULEB_ITEM_CARD", payload || {});
                 }
+            } else if (type === "DATASOLU_LOOKUP_BARCODE") {
+                const stRes = await sendBg("GET_SETTINGS", {});
+                if (stRes && stRes.ok && stRes.settings && stRes.settings.extensionEnabled === false) {
+                    response = { ok: false, paused: true, error: "الإضافة متوقفة مؤقتاً — فعّلها من أيقونة الإضافة في المتصفح." };
+                } else {
+                    response = await sendBg("REQUEST_JULEB_LOOKUP_BARCODE", payload || {});
+                }
             } else if (type === "DATASOLU_CHECK_UPDATE") {
                 response = await sendBg("CHECK_SERVER_UPDATE", payload || {});
             } else if (type === "DATASOLU_GET_SETTINGS") {

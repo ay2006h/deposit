@@ -1,11 +1,11 @@
 {
   "serverId": "pharmacy-unified-server",
-  "latestVersion": "3.4.0",
+  "latestVersion": "3.5.0",
   "minVersion": "3.4.0",
-  "latestExtensionVersion": "2.6.0",
-  "releasedAt": "2026-12-10",
+  "latestExtensionVersion": "2.7.0",
+  "releasedAt": "2026-12-14",
   "downloadUrl": "https://deposit-rust-three.vercel.app/downloads/Pharmacy_Local_Server.bat",
   "mirrorDownloadUrl": "https://data.ahesolu.com/downloads/Pharmacy_Local_Server.bat",
   "extensionDownloadUrl": "https://deposit-rust-three.vercel.app/downloads/Juleb_POS_Extension.zip",
-  "changelog": "إضافة جوليب v2.6.0: إلغاء اعتراض أزرار وطلبات جوليب وتاريخ التصفح، تقليص حجم القوائم والأشرطة، وتقسيم الشريط العائم إلى 3 أشرطة مستقلة قابلة للطي والتثبيت"
+  "changelog": "السيرفر الموحّد v3.5.0 (تحديث أيقونة الصينية بدون علامة + وتسمية PharPlus) + إضافة جوليب v2.7.0 (سحب GTIN والباركودات الإضافية والأصناف السالبة والبحث اللحظي للجرد)"
 }
