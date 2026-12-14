@@ -14,9 +14,10 @@ $ErrorActionPreference = "Continue"
 try { [Console]::OutputEncoding = [System.Text.Encoding]::UTF8 } catch {}
 
 $serverId = "pharmacy-unified-server"
-$serverVersion = "3.5.0"
+$serverVersion = "3.6.0"
 $syncPort = if ($env:PFS_PORT_SYNC) { [int]$env:PFS_PORT_SYNC } else { 8080 }
 $printPort = if ($env:PFS_PORT_PRINT) { [int]$env:PFS_PORT_PRINT } else { 9123 }
+$lanStocktakePort = if ($env:PFS_PORT_STOCKTAKE_LAN) { [int]$env:PFS_PORT_STOCKTAKE_LAN } else { 8085 }
 $versionManifestUrls = @(
     "https://deposit-rust-three.vercel.app/downloads/server_version.json",
     "https://label.ahesolu.com/downloads/server_version.json",
@@ -193,6 +194,17 @@ timeout /t 2 >nul
     Enable-UnifiedAutoStart -vbsPath $launcherVbs
     Write-Host "      [OK] Auto-Start enabled (Startup folder + Registry Run)" -ForegroundColor Green
 
+    $lanFirewallOk = $false
+    try {
+        $fwExisting = & netsh advfirewall firewall show rule name="PharPlus LAN Scanner $lanStocktakePort" 2>$null
+        if ($LASTEXITCODE -eq 0) {
+            $lanFirewallOk = $true
+        } else {
+            & netsh advfirewall firewall add rule name="PharPlus LAN Scanner $lanStocktakePort" dir=in action=allow protocol=TCP localport=$lanStocktakePort profile=private,domain 2>$null | Out-Null
+            if ($LASTEXITCODE -eq 0) { $lanFirewallOk = $true }
+        }
+    } catch {}
+
     Write-Host "[4/4] Starting Unified Server in background..." -ForegroundColor Cyan
     try {
         Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = "wscript.exe //B //Nologo `"$launcherVbs`"" } | Out-Null
@@ -229,6 +241,7 @@ timeout /t 2 >nul
         Write-Host "  [OK] Pharmacy Unified Server is RUNNING IN BACKGROUND!" -ForegroundColor Green
         Write-Host "  - Financial & POS Sync : http://localhost:$syncPort" -ForegroundColor White
         Write-Host "  - Label Print Service  : http://localhost:$printPort" -ForegroundColor White
+        Write-Host "  - Stocktake LAN Hub    : Port $lanStocktakePort (Wi-Fi Android App)" -ForegroundColor White
         Write-Host "  - Active Printer       : $detectedPrinter" -ForegroundColor Cyan
         Write-Host "  - Database Folder      : $resolvedDataDir" -ForegroundColor Cyan
         Write-Host "  - System Tray Icon     : Active next to Windows Clock" -ForegroundColor Green
@@ -443,6 +456,894 @@ public class AhlRawPrinter {
 "@
 try { Add-Type -TypeDefinition $rawCode -ReferencedAssemblies System.Drawing -ErrorAction SilentlyContinue } catch {}
 
+function Get-LocalLanIPv4Addresses {
+    $preferred = New-Object System.Collections.Generic.List[string]
+    $fallback = New-Object System.Collections.Generic.List[string]
+    try {
+        $nics = [System.Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces()
+        foreach ($nic in $nics) {
+            if ($nic.OperationalStatus -ne [System.Net.NetworkInformation.OperationalStatus]::Up) { continue }
+            if ($nic.NetworkInterfaceType -eq [System.Net.NetworkInformation.NetworkInterfaceType]::Loopback) { continue }
+            if ($nic.NetworkInterfaceType -eq [System.Net.NetworkInformation.NetworkInterfaceType]::Tunnel) { continue }
+            $desc = ($nic.Name + " " + $nic.Description).ToLowerInvariant()
+            $isVirtual = ($desc -match "vethernet|hyper-v|wsl|vmware|virtualbox|vbox|loopback|teredo|isatap|tailscale|zerotier|wireguard|bluetooth")
+            $ipProps = $nic.GetIPProperties()
+            foreach ($ua in $ipProps.UnicastAddresses) {
+                if ($ua.Address.AddressFamily -ne [System.Net.Sockets.AddressFamily]::InterNetwork) { continue }
+                $ipStr = $ua.Address.ToString()
+                if ($ipStr.StartsWith("127.") -or $ipStr.StartsWith("169.254.")) { continue }
+                if ($isVirtual) {
+                    if (-not $fallback.Contains($ipStr)) { [void]$fallback.Add($ipStr) }
+                } else {
+                    if (-not $preferred.Contains($ipStr)) { [void]$preferred.Add($ipStr) }
+                }
+            }
+        }
+    } catch {}
+    $out = New-Object System.Collections.Generic.List[string]
+    foreach ($x in $preferred) { [void]$out.Add($x) }
+    foreach ($x in $fallback) { if (-not $out.Contains($x)) { [void]$out.Add($x) } }
+    Write-Output $out.ToArray() -NoEnumerate
+}
+
+$lanHubCode = @'
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Net;
+using System.Net.Sockets;
+using System.Text;
+using System.Threading;
+using System.Web.Script.Serialization;
+
+public class PharPlusLanHub {
+    private static readonly object _sync = new object();
+    private static TcpListener _listener = null;
+    private static Thread _acceptThread = null;
+    private static volatile bool _running = false;
+    private static int _port = 8085;
+    private static string[] _lanIps = new string[0];
+    private static string _stateFile = "";
+    private static string _serverVersion = "3.6.0";
+
+    private static string _sessionId = "";
+    private static string _roomCode = "";
+    private static string _title = "";
+    private static string _branchName = "";
+    private static string _currencyCode = "SAR";
+    private static bool _blindCount = false;
+    private static string _catalogSig = "";
+    private static long _catalogVersion = 0;
+    private static long _stateVersion = 0;
+    private static long _eventsSeq = 0;
+
+    private static ArrayList _sections = new ArrayList();
+    private static ArrayList _products = new ArrayList();
+    private static Dictionary<string, object> _records = new Dictionary<string, object>(StringComparer.OrdinalIgnoreCase);
+    private static ArrayList _events = new ArrayList();
+    private static HashSet<string> _seenEventIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+    private static Dictionary<string, Dictionary<string, object>> _phones = new Dictionary<string, Dictionary<string, object>>(StringComparer.OrdinalIgnoreCase);
+    private static Dictionary<string, Dictionary<string, object>> _lookupRequests = new Dictionary<string, Dictionary<string, object>>(StringComparer.OrdinalIgnoreCase);
+    private static Dictionary<string, Dictionary<string, object>> _lookupResults = new Dictionary<string, Dictionary<string, object>>(StringComparer.OrdinalIgnoreCase);
+
+    private static JavaScriptSerializer NewSer() {
+        JavaScriptSerializer s = new JavaScriptSerializer();
+        s.MaxJsonLength = 67108864;
+        return s;
+    }
+
+    private static long NowMs() {
+        return (long)(DateTime.UtcNow - new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc)).TotalMilliseconds;
+    }
+
+    private static string StrVal(IDictionary d, string key, string defVal) {
+        if (d == null || !d.Contains(key) || d[key] == null) return defVal;
+        return Convert.ToString(d[key], CultureInfo.InvariantCulture) ?? defVal;
+    }
+
+    private static bool BoolVal(IDictionary d, string key, bool defVal) {
+        if (d == null || !d.Contains(key) || d[key] == null) return defVal;
+        object v = d[key];
+        if (v is bool) return (bool)v;
+        bool b;
+        if (bool.TryParse(Convert.ToString(v, CultureInfo.InvariantCulture), out b)) return b;
+        return defVal;
+    }
+
+    private static double DblVal(IDictionary d, string key, double defVal) {
+        if (d == null || !d.Contains(key) || d[key] == null) return defVal;
+        double val;
+        if (double.TryParse(Convert.ToString(d[key], CultureInfo.InvariantCulture), NumberStyles.Any, CultureInfo.InvariantCulture, out val)) return val;
+        return defVal;
+    }
+
+    private static long LongVal(IDictionary d, string key, long defVal) {
+        if (d == null || !d.Contains(key) || d[key] == null) return defVal;
+        long val;
+        if (long.TryParse(Convert.ToString(d[key], CultureInfo.InvariantCulture), NumberStyles.Any, CultureInfo.InvariantCulture, out val)) return val;
+        return defVal;
+    }
+
+    private static Dictionary<string, string> ParseQuery(string query) {
+        Dictionary<string, string> map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        if (string.IsNullOrEmpty(query)) return map;
+        string q = query.StartsWith("?") ? query.Substring(1) : query;
+        string[] parts = q.Split('&');
+        for (int i = 0; i < parts.Length; i++) {
+            string p = parts[i];
+            if (string.IsNullOrEmpty(p)) continue;
+            int eq = p.IndexOf('=');
+            if (eq >= 0) {
+                string k = Uri.UnescapeDataString(p.Substring(0, eq).Replace("+", " "));
+                string v = Uri.UnescapeDataString(p.Substring(eq + 1).Replace("+", " "));
+                map[k] = v;
+            } else {
+                map[Uri.UnescapeDataString(p.Replace("+", " "))] = "";
+            }
+        }
+        return map;
+    }
+
+    public static void Start(int port, string[] lanIps, string stateFile, string version) {
+        Stop();
+        lock (_sync) {
+            _port = port > 0 ? port : 8085;
+            _lanIps = lanIps ?? new string[0];
+            _stateFile = stateFile ?? "";
+            if (!string.IsNullOrEmpty(version)) _serverVersion = version;
+            _running = true;
+        }
+        LoadStateFromDisk();
+        try {
+            _listener = new TcpListener(IPAddress.Any, _port);
+            _listener.Server.SetSocketOption(SocketOptionLevel.Socket, SocketOptionName.ReuseAddress, true);
+            _listener.Start(64);
+            _acceptThread = new Thread(AcceptLoop);
+            _acceptThread.IsBackground = true;
+            _acceptThread.Start();
+        } catch {
+            _running = false;
+            try { if (_listener != null) _listener.Stop(); } catch {}
+            _listener = null;
+        }
+    }
+
+    public static void UpdateLanIps(string[] lanIps) {
+        lock (_sync) {
+            _lanIps = lanIps ?? new string[0];
+        }
+    }
+
+    public static void Stop() {
+        _running = false;
+        try { if (_listener != null) _listener.Stop(); } catch {}
+        _listener = null;
+    }
+
+    private static void LoadStateFromDisk() {
+        try {
+            if (string.IsNullOrEmpty(_stateFile) || !File.Exists(_stateFile)) return;
+            string raw = File.ReadAllText(_stateFile, Encoding.UTF8);
+            if (string.IsNullOrWhiteSpace(raw)) return;
+            Dictionary<string, object> d = NewSer().DeserializeObject(raw) as Dictionary<string, object>;
+            if (d == null) return;
+            lock (_sync) {
+                _sessionId = StrVal(d, "sessionId", "");
+                _roomCode = StrVal(d, "roomCode", "");
+                _title = StrVal(d, "title", "");
+                _branchName = StrVal(d, "branchName", "");
+                _currencyCode = StrVal(d, "currencyCode", "SAR");
+                _blindCount = BoolVal(d, "blindCount", false);
+                _catalogSig = StrVal(d, "catalogSig", "");
+                _catalogVersion = LongVal(d, "catalogVersion", 0);
+                _stateVersion = LongVal(d, "stateVersion", 0);
+                _eventsSeq = LongVal(d, "eventsSeq", 0);
+                if (d.ContainsKey("sections") && d["sections"] is IList) _sections = new ArrayList((IList)d["sections"]);
+                if (d.ContainsKey("products") && d["products"] is IList) _products = new ArrayList((IList)d["products"]);
+                if (d.ContainsKey("records") && d["records"] is Dictionary<string, object>) _records = (Dictionary<string, object>)d["records"];
+            }
+        } catch {}
+    }
+
+    private static void SaveStateToDiskLocked() {
+        if (string.IsNullOrEmpty(_stateFile)) return;
+        try {
+            Dictionary<string, object> snapshot = new Dictionary<string, object>();
+            snapshot["updatedAt"] = NowMs();
+            snapshot["sessionId"] = _sessionId;
+            snapshot["roomCode"] = _roomCode;
+            snapshot["title"] = _title;
+            snapshot["branchName"] = _branchName;
+            snapshot["currencyCode"] = _currencyCode;
+            snapshot["blindCount"] = _blindCount;
+            snapshot["catalogSig"] = _catalogSig;
+            snapshot["catalogVersion"] = _catalogVersion;
+            snapshot["stateVersion"] = _stateVersion;
+            snapshot["eventsSeq"] = _eventsSeq;
+            snapshot["sections"] = _sections;
+            snapshot["products"] = _products;
+            snapshot["records"] = _records;
+            string json = NewSer().Serialize(snapshot);
+            string tmp = _stateFile + ".tmp";
+            File.WriteAllText(tmp, json, new UTF8Encoding(false));
+            if (File.Exists(_stateFile)) File.Delete(_stateFile);
+            File.Move(tmp, _stateFile);
+        } catch {}
+    }
+
+    private static void AcceptLoop() {
+        while (_running && _listener != null) {
+            try {
+                TcpClient client = _listener.AcceptTcpClient();
+                ThreadPool.QueueUserWorkItem(HandleClientWorkItem, client);
+            } catch {
+                if (!_running) break;
+                Thread.Sleep(30);
+            }
+        }
+    }
+
+    private static void HandleClientWorkItem(object state) {
+        TcpClient client = state as TcpClient;
+        if (client == null) return;
+        try {
+            client.ReceiveTimeout = 15000;
+            client.SendTimeout = 15000;
+            client.NoDelay = true;
+            using (NetworkStream ns = client.GetStream()) {
+                ProcessTcpHttp(ns);
+            }
+        } catch {
+        } finally {
+            try { client.Close(); } catch {}
+        }
+    }
+
+    private static int FindHeaderEnd(byte[] buf, int len) {
+        for (int i = 0; i <= len - 4; i++) {
+            if (buf[i] == 13 && buf[i + 1] == 10 && buf[i + 2] == 13 && buf[i + 3] == 10) return i;
+        }
+        return -1;
+    }
+
+    private static void ProcessTcpHttp(NetworkStream ns) {
+        MemoryStream headerMem = new MemoryStream();
+        byte[] tmp = new byte[8192];
+        int headerEnd = -1;
+        while (true) {
+            int n = ns.Read(tmp, 0, tmp.Length);
+            if (n <= 0) break;
+            headerMem.Write(tmp, 0, n);
+            byte[] cur = headerMem.GetBuffer();
+            int curLen = (int)headerMem.Length;
+            headerEnd = FindHeaderEnd(cur, curLen);
+            if (headerEnd >= 0) break;
+            if (curLen > 65536) {
+                SendTcpResponse(ns, 431, "{\"ok\":false,\"error\":\"Headers too large\"}");
+                return;
+            }
+        }
+        if (headerEnd < 0) return;
+
+        byte[] allInitial = headerMem.ToArray();
+        string headerText = Encoding.ASCII.GetString(allInitial, 0, headerEnd);
+        string[] lines = headerText.Split(new string[] { "\r\n" }, StringSplitOptions.None);
+        if (lines.Length == 0) return;
+        string[] reqLine = lines[0].Split(' ');
+        if (reqLine.Length < 2) return;
+        string method = reqLine[0].Trim().ToUpperInvariant();
+        string rawTarget = reqLine[1].Trim();
+
+        int qIdx = rawTarget.IndexOf('?');
+        string path = qIdx >= 0 ? rawTarget.Substring(0, qIdx) : rawTarget;
+        string query = qIdx >= 0 ? rawTarget.Substring(qIdx) : "";
+        path = Uri.UnescapeDataString(path).ToLowerInvariant();
+
+        int contentLength = 0;
+        bool isChunked = false;
+        for (int i = 1; i < lines.Length; i++) {
+            int col = lines[i].IndexOf(':');
+            if (col <= 0) continue;
+            string hName = lines[i].Substring(0, col).Trim().ToLowerInvariant();
+            string hVal = lines[i].Substring(col + 1).Trim();
+            if (hName == "content-length") int.TryParse(hVal, out contentLength);
+            else if (hName == "transfer-encoding" && hVal.ToLowerInvariant().IndexOf("chunked") >= 0) isChunked = true;
+        }
+
+        if (method == "OPTIONS") {
+            SendTcpResponse(ns, 204, "");
+            return;
+        }
+
+        string body = "";
+        int bodyStart = headerEnd + 4;
+        int alreadyBodyLen = allInitial.Length - bodyStart;
+        if (isChunked) {
+            MemoryStream rawChunkStream = new MemoryStream();
+            if (alreadyBodyLen > 0) rawChunkStream.Write(allInitial, bodyStart, alreadyBodyLen);
+            byte[] decoded = ReadChunkedBody(ns, rawChunkStream);
+            body = Encoding.UTF8.GetString(decoded);
+        } else if (contentLength > 0) {
+            if (contentLength > 52428800) {
+                SendTcpResponse(ns, 413, "{\"ok\":false,\"error\":\"Payload too large\"}");
+                return;
+            }
+            byte[] bodyBytes = new byte[contentLength];
+            int copied = Math.Min(alreadyBodyLen, contentLength);
+            if (copied > 0) Buffer.BlockCopy(allInitial, bodyStart, bodyBytes, 0, copied);
+            while (copied < contentLength) {
+                int r = ns.Read(bodyBytes, copied, contentLength - copied);
+                if (r <= 0) break;
+                copied += r;
+            }
+            body = Encoding.UTF8.GetString(bodyBytes, 0, copied);
+        }
+
+        int statusCode;
+        string respJson = HandleApi(method, path, query, body, out statusCode);
+        SendTcpResponse(ns, statusCode, respJson);
+    }
+
+    private static byte[] ReadChunkedBody(NetworkStream ns, MemoryStream buf) {
+        MemoryStream outMs = new MemoryStream();
+        byte[] ioTmp = new byte[4096];
+        int pos = 0;
+        while (true) {
+            byte[] data = buf.ToArray();
+            int crlf = -1;
+            for (int i = pos; i <= data.Length - 2; i++) {
+                if (data[i] == 13 && data[i + 1] == 10) { crlf = i; break; }
+            }
+            if (crlf < 0) {
+                int n = ns.Read(ioTmp, 0, ioTmp.Length);
+                if (n <= 0) break;
+                buf.Seek(0, SeekOrigin.End);
+                buf.Write(ioTmp, 0, n);
+                continue;
+            }
+            string sizeHex = Encoding.ASCII.GetString(data, pos, crlf - pos).Split(';')[0].Trim();
+            int chunkSize = 0;
+            if (!int.TryParse(sizeHex, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out chunkSize) || chunkSize <= 0) break;
+            int needEnd = crlf + 2 + chunkSize + 2;
+            while (buf.Length < needEnd) {
+                int n = ns.Read(ioTmp, 0, ioTmp.Length);
+                if (n <= 0) break;
+                buf.Seek(0, SeekOrigin.End);
+                buf.Write(ioTmp, 0, n);
+            }
+            data = buf.ToArray();
+            if (data.Length < crlf + 2 + chunkSize) break;
+            outMs.Write(data, crlf + 2, chunkSize);
+            pos = Math.Min(data.Length, crlf + 2 + chunkSize + 2);
+        }
+        return outMs.ToArray();
+    }
+
+    private static void SendTcpResponse(NetworkStream ns, int statusCode, string jsonBody) {
+        string reason = statusCode == 200 ? "OK" : (statusCode == 204 ? "No Content" : (statusCode == 401 ? "Unauthorized" : (statusCode == 403 ? "Forbidden" : (statusCode == 404 ? "Not Found" : "Bad Request"))));
+        byte[] bodyBytes = string.IsNullOrEmpty(jsonBody) ? new byte[0] : Encoding.UTF8.GetBytes(jsonBody);
+        StringBuilder sb = new StringBuilder();
+        sb.Append("HTTP/1.1 ").Append(statusCode).Append(' ').Append(reason).Append("\r\n");
+        sb.Append("Access-Control-Allow-Origin: *\r\n");
+        sb.Append("Access-Control-Allow-Methods: GET, POST, OPTIONS\r\n");
+        sb.Append("Access-Control-Allow-Headers: Content-Type, Access-Control-Request-Private-Network, Authorization, X-Requested-With\r\n");
+        sb.Append("Access-Control-Allow-Private-Network: true\r\n");
+        sb.Append("Cache-Control: no-store, no-cache, must-revalidate\r\n");
+        sb.Append("Connection: close\r\n");
+        if (statusCode != 204) {
+            sb.Append("Content-Type: application/json; charset=utf-8\r\n");
+        }
+        sb.Append("Content-Length: ").Append(bodyBytes.Length).Append("\r\n\r\n");
+        byte[] headBytes = Encoding.ASCII.GetBytes(sb.ToString());
+        ns.Write(headBytes, 0, headBytes.Length);
+        if (bodyBytes.Length > 0) ns.Write(bodyBytes, 0, bodyBytes.Length);
+        ns.Flush();
+    }
+
+    private static void ApplyOptimisticCommitLocked(string productKey, string sectionId, string mode, double qty, bool lockAfter, bool unlockFirst) {
+        if (string.IsNullOrEmpty(productKey) || string.IsNullOrEmpty(sectionId)) return;
+        Dictionary<string, object> rec = null;
+        if (_records.ContainsKey(productKey) && _records[productKey] is Dictionary<string, object>) {
+            rec = (Dictionary<string, object>)_records[productKey];
+        } else {
+            rec = new Dictionary<string, object>();
+            rec["sc"] = new Dictionary<string, object>();
+            rec["ls"] = new Dictionary<string, object>();
+            rec["lk"] = false;
+            _records[productKey] = rec;
+        }
+        Dictionary<string, object> sc = rec.ContainsKey("sc") && rec["sc"] is Dictionary<string, object>
+            ? (Dictionary<string, object>)rec["sc"]
+            : new Dictionary<string, object>();
+        rec["sc"] = sc;
+
+        Dictionary<string, object> ls = rec.ContainsKey("ls") && rec["ls"] is Dictionary<string, object>
+            ? (Dictionary<string, object>)rec["ls"]
+            : new Dictionary<string, object>();
+        rec["ls"] = ls;
+
+        double prev = DblVal(sc, sectionId, 0.0);
+        double next = (mode == "add") ? (prev + qty) : qty;
+        if (next < 0) next = 0;
+        next = Math.Round(next * 1000.0) / 1000.0;
+        sc[sectionId] = next;
+
+        if (lockAfter) ls[sectionId] = true;
+        else if (unlockFirst) ls[sectionId] = false;
+        rec["u"] = 1;
+    }
+
+    private static void TouchPhoneLocked(string deviceId, string deviceName, string sectionId, string sectionName, int addScans) {
+        if (string.IsNullOrEmpty(deviceId)) return;
+        long now = NowMs();
+        Dictionary<string, object> ph;
+        if (!_phones.TryGetValue(deviceId, out ph)) {
+            ph = new Dictionary<string, object>();
+            ph["deviceId"] = deviceId;
+            ph["connectedAt"] = now;
+            ph["scanCount"] = 0;
+            ph["revoked"] = false;
+            ph["transport"] = "lan_app";
+            _phones[deviceId] = ph;
+        }
+        if (!string.IsNullOrEmpty(deviceName)) ph["deviceName"] = deviceName;
+        if (!ph.ContainsKey("deviceName") || string.IsNullOrEmpty(StrVal(ph, "deviceName", ""))) ph["deviceName"] = "Android Scanner";
+        if (!string.IsNullOrEmpty(sectionId)) ph["sectionId"] = sectionId;
+        if (!string.IsNullOrEmpty(sectionName)) ph["sectionName"] = sectionName;
+        ph["lastSeenAt"] = now;
+        if (addScans > 0) {
+            int curScans = (int)LongVal(ph, "scanCount", 0);
+            ph["scanCount"] = curScans + addScans;
+        }
+    }
+
+    private static ArrayList CloneProductsForPhoneLocked() {
+        if (!_blindCount) return _products;
+        ArrayList masked = new ArrayList(_products.Count);
+        for (int i = 0; i < _products.Count; i++) {
+            Dictionary<string, object> p = _products[i] as Dictionary<string, object>;
+            if (p == null) continue;
+            Dictionary<string, object> copy = new Dictionary<string, object>(p);
+            copy["st"] = 0;
+            masked.Add(copy);
+        }
+        return masked;
+    }
+
+    public static string HandleApi(string method, string path, string query, string body, out int statusCode) {
+        statusCode = 200;
+        JavaScriptSerializer ser = NewSer();
+        Dictionary<string, string> qs = ParseQuery(query);
+        string normPath = (path ?? "").Trim().ToLowerInvariant();
+        if (normPath.Length > 1 && normPath.EndsWith("/")) normPath = normPath.Substring(0, normPath.Length - 1);
+
+        try {
+            if (method == "GET" && (normPath == "/api/stocktake/ping" || normPath == "/api/ping")) {
+                lock (_sync) {
+                    Dictionary<string, object> r = new Dictionary<string, object>();
+                    r["ok"] = true;
+                    r["serverId"] = "pharmacy-unified-server";
+                    r["version"] = _serverVersion;
+                    r["unified"] = true;
+                    r["stocktakeLanBridge"] = true;
+                    r["lanPort"] = _port;
+                    r["lanIps"] = _lanIps;
+                    r["hasSession"] = !string.IsNullOrEmpty(_sessionId);
+                    r["sessionId"] = _sessionId;
+                    r["roomCode"] = _roomCode;
+                    r["title"] = _title;
+                    r["branchName"] = _branchName;
+                    r["catalogVersion"] = _catalogVersion;
+                    r["stateVersion"] = _stateVersion;
+                    r["eventsSeq"] = _eventsSeq;
+                    r["blindCount"] = _blindCount;
+                    r["productsCount"] = _products.Count;
+                    return ser.Serialize(r);
+                }
+            }
+
+            if (method == "POST" && normPath == "/api/stocktake/host-sync") {
+                Dictionary<string, object> d = ser.DeserializeObject(string.IsNullOrWhiteSpace(body) ? "{}" : body) as Dictionary<string, object>;
+                if (d == null) { statusCode = 400; return "{\"ok\":false,\"error\":\"Invalid JSON\"}"; }
+                lock (_sync) {
+                    string inSessionId = StrVal(d, "sessionId", _sessionId);
+                    if (inSessionId != _sessionId) {
+                        _sessionId = inSessionId;
+                        _events.Clear();
+                        _seenEventIds.Clear();
+                        _lookupRequests.Clear();
+                        _lookupResults.Clear();
+                        _stateVersion++;
+                    }
+                    if (d.ContainsKey("roomCode")) _roomCode = StrVal(d, "roomCode", _roomCode);
+                    if (d.ContainsKey("title")) _title = StrVal(d, "title", _title);
+                    if (d.ContainsKey("branchName")) _branchName = StrVal(d, "branchName", _branchName);
+                    if (d.ContainsKey("currencyCode")) _currencyCode = StrVal(d, "currencyCode", _currencyCode);
+                    bool newBlind = BoolVal(d, "blindCount", _blindCount);
+                    if (newBlind != _blindCount) {
+                        _blindCount = newBlind;
+                        _catalogVersion++;
+                        _stateVersion++;
+                    }
+                    if (d.ContainsKey("sections") && d["sections"] is IList) {
+                        _sections = new ArrayList((IList)d["sections"]);
+                    }
+
+                    string inSig = StrVal(d, "catalogSig", "");
+                    bool hasProducts = d.ContainsKey("products") && d["products"] is IList;
+                    bool needCatalog = false;
+                    if (hasProducts) {
+                        _products = new ArrayList((IList)d["products"]);
+                        _catalogSig = inSig;
+                        _catalogVersion++;
+                        _stateVersion++;
+                    } else if (_products.Count == 0 || (!string.IsNullOrEmpty(inSig) && _catalogSig != inSig)) {
+                        needCatalog = true;
+                    }
+
+                    long ackSeq = LongVal(d, "ackSeq", _eventsSeq);
+                    if (d.ContainsKey("records") && d["records"] is Dictionary<string, object>) {
+                        _records = (Dictionary<string, object>)d["records"];
+                        for (int i = 0; i < _events.Count; i++) {
+                            Dictionary<string, object> ev = _events[i] as Dictionary<string, object>;
+                            if (ev == null) continue;
+                            long evSeq = LongVal(ev, "seq", 0);
+                            if (evSeq > ackSeq && StrVal(ev, "type", "") == "COMMIT_COUNT") {
+                                ApplyOptimisticCommitLocked(
+                                    StrVal(ev, "productKey", ""),
+                                    StrVal(ev, "sectionId", ""),
+                                    StrVal(ev, "mode", "set"),
+                                    DblVal(ev, "qty", 0),
+                                    BoolVal(ev, "lock", false),
+                                    BoolVal(ev, "unlockFirst", false)
+                                );
+                            }
+                        }
+                        _stateVersion++;
+                    }
+
+                    SaveStateToDiskLocked();
+
+                    Dictionary<string, object> r = new Dictionary<string, object>();
+                    r["ok"] = true;
+                    r["needCatalog"] = needCatalog;
+                    r["catalogVersion"] = _catalogVersion;
+                    r["stateVersion"] = _stateVersion;
+                    r["eventsSeq"] = _eventsSeq;
+                    r["lanPort"] = _port;
+                    r["lanIps"] = _lanIps;
+                    return ser.Serialize(r);
+                }
+            }
+
+            if (method == "GET" && normPath == "/api/stocktake/bootstrap") {
+                string token = qs.ContainsKey("token") ? qs["token"] : "";
+                string deviceId = qs.ContainsKey("deviceId") ? qs["deviceId"] : "";
+                string deviceName = qs.ContainsKey("deviceName") ? qs["deviceName"] : "Android Scanner";
+                string sectionId = qs.ContainsKey("sectionId") ? qs["sectionId"] : "";
+                string sectionName = qs.ContainsKey("sectionName") ? qs["sectionName"] : "";
+
+                lock (_sync) {
+                    if (string.IsNullOrEmpty(_sessionId)) {
+                        statusCode = 404;
+                        return "{\"ok\":false,\"error\":\"No active stocktake session on PC\"}";
+                    }
+                    if (!string.IsNullOrEmpty(_roomCode) && token != _roomCode) {
+                        statusCode = 401;
+                        return "{\"ok\":false,\"error\":\"Invalid pairing code\"}";
+                    }
+                    if (!string.IsNullOrEmpty(deviceId)) {
+                        Dictionary<string, object> existing;
+                        if (_phones.TryGetValue(deviceId, out existing)) existing["revoked"] = false;
+                        TouchPhoneLocked(deviceId, deviceName, sectionId, sectionName, 0);
+                    }
+                    Dictionary<string, object> r = new Dictionary<string, object>();
+                    r["ok"] = true;
+                    r["sessionId"] = _sessionId;
+                    r["title"] = _title;
+                    r["branchName"] = _branchName;
+                    r["currencyCode"] = _currencyCode;
+                    r["blindCount"] = _blindCount;
+                    r["catalogVersion"] = _catalogVersion;
+                    r["stateVersion"] = _stateVersion;
+                    r["sections"] = _sections;
+                    r["products"] = CloneProductsForPhoneLocked();
+                    r["records"] = _records;
+                    return ser.Serialize(r);
+                }
+            }
+
+            if (method == "GET" && normPath == "/api/stocktake/state") {
+                string token = qs.ContainsKey("token") ? qs["token"] : "";
+                string deviceId = qs.ContainsKey("deviceId") ? qs["deviceId"] : "";
+                string deviceName = qs.ContainsKey("deviceName") ? qs["deviceName"] : "";
+                string sectionId = qs.ContainsKey("sectionId") ? qs["sectionId"] : "";
+                string sectionName = qs.ContainsKey("sectionName") ? qs["sectionName"] : "";
+                long sinceVer = 0;
+                if (qs.ContainsKey("sinceVersion")) long.TryParse(qs["sinceVersion"], out sinceVer);
+
+                lock (_sync) {
+                    if (!string.IsNullOrEmpty(_roomCode) && token != _roomCode) {
+                        statusCode = 401;
+                        return "{\"ok\":false,\"error\":\"Invalid pairing code\"}";
+                    }
+                    Dictionary<string, object> ph;
+                    if (!string.IsNullOrEmpty(deviceId) && _phones.TryGetValue(deviceId, out ph) && BoolVal(ph, "revoked", false)) {
+                        statusCode = 403;
+                        return "{\"ok\":false,\"revoked\":true,\"error\":\"Disconnected by PC\"}";
+                    }
+                    if (!string.IsNullOrEmpty(deviceId)) {
+                        TouchPhoneLocked(deviceId, deviceName, sectionId, sectionName, 0);
+                    }
+                    Dictionary<string, object> r = new Dictionary<string, object>();
+                    r["ok"] = true;
+                    r["catalogVersion"] = _catalogVersion;
+                    r["stateVersion"] = _stateVersion;
+                    r["blindCount"] = _blindCount;
+                    r["sessionId"] = _sessionId;
+                    if (sinceVer == _stateVersion && sinceVer > 0) {
+                        r["unchanged"] = true;
+                    } else {
+                        r["unchanged"] = false;
+                        r["sections"] = _sections;
+                        r["records"] = _records;
+                    }
+                    return ser.Serialize(r);
+                }
+            }
+
+            if (method == "POST" && normPath == "/api/stocktake/commit") {
+                Dictionary<string, object> d = ser.DeserializeObject(string.IsNullOrWhiteSpace(body) ? "{}" : body) as Dictionary<string, object>;
+                if (d == null) { statusCode = 400; return "{\"ok\":false,\"error\":\"Invalid JSON\"}"; }
+                string token = StrVal(d, "token", "");
+                string deviceId = StrVal(d, "deviceId", "");
+                string deviceName = StrVal(d, "deviceName", "Android Scanner");
+                string eventId = StrVal(d, "eventId", Guid.NewGuid().ToString("N"));
+                string sectionId = StrVal(d, "sectionId", "");
+                string sectionName = StrVal(d, "sectionName", "");
+
+                lock (_sync) {
+                    if (!string.IsNullOrEmpty(_roomCode) && token != _roomCode) {
+                        statusCode = 401;
+                        return "{\"ok\":false,\"error\":\"Invalid pairing code\"}";
+                    }
+                    Dictionary<string, object> ph;
+                    if (!string.IsNullOrEmpty(deviceId) && _phones.TryGetValue(deviceId, out ph) && BoolVal(ph, "revoked", false)) {
+                        statusCode = 403;
+                        return "{\"ok\":false,\"revoked\":true,\"error\":\"Disconnected by PC\"}";
+                    }
+                    if (_seenEventIds.Contains(eventId)) {
+                        TouchPhoneLocked(deviceId, deviceName, sectionId, sectionName, 0);
+                        Dictionary<string, object> dup = new Dictionary<string, object>();
+                        dup["ok"] = true;
+                        dup["duplicate"] = true;
+                        dup["seq"] = _eventsSeq;
+                        dup["eventId"] = eventId;
+                        dup["stateVersion"] = _stateVersion;
+                        return ser.Serialize(dup);
+                    }
+                    _seenEventIds.Add(eventId);
+                    _eventsSeq++;
+                    string productKey = StrVal(d, "productKey", "");
+                    string mode = StrVal(d, "mode", "set");
+                    double qty = DblVal(d, "qty", 0);
+                    bool lockAfter = BoolVal(d, "lock", true);
+                    bool unlockFirst = BoolVal(d, "unlockFirst", false);
+
+                    Dictionary<string, object> ev = new Dictionary<string, object>();
+                    ev["seq"] = _eventsSeq;
+                    ev["type"] = "COMMIT_COUNT";
+                    ev["eventId"] = eventId;
+                    ev["createdAt"] = NowMs();
+                    ev["deviceId"] = deviceId;
+                    ev["deviceName"] = deviceName;
+                    ev["productKey"] = productKey;
+                    ev["rawCode"] = StrVal(d, "rawCode", "");
+                    ev["parsedCode"] = StrVal(d, "parsedCode", "");
+                    ev["sectionId"] = sectionId;
+                    ev["mode"] = mode;
+                    ev["qty"] = qty;
+                    ev["lock"] = lockAfter;
+                    ev["unlockFirst"] = unlockFirst;
+                    ev["customName"] = StrVal(d, "customName", "");
+                    _events.Add(ev);
+                    if (_events.Count > 2000) _events.RemoveAt(0);
+
+                    ApplyOptimisticCommitLocked(productKey, sectionId, mode, qty, lockAfter, unlockFirst);
+                    _stateVersion++;
+                    TouchPhoneLocked(deviceId, deviceName, sectionId, sectionName, 1);
+
+                    Dictionary<string, object> r = new Dictionary<string, object>();
+                    r["ok"] = true;
+                    r["duplicate"] = false;
+                    r["seq"] = _eventsSeq;
+                    r["eventId"] = eventId;
+                    r["stateVersion"] = _stateVersion;
+                    return ser.Serialize(r);
+                }
+            }
+
+            if (method == "POST" && normPath == "/api/stocktake/create-section") {
+                Dictionary<string, object> d = ser.DeserializeObject(string.IsNullOrWhiteSpace(body) ? "{}" : body) as Dictionary<string, object>;
+                if (d == null) { statusCode = 400; return "{\"ok\":false,\"error\":\"Invalid JSON\"}"; }
+                string token = StrVal(d, "token", "");
+                string deviceId = StrVal(d, "deviceId", "");
+                string deviceName = StrVal(d, "deviceName", "Android Scanner");
+                string name = StrVal(d, "name", "").Trim();
+                if (string.IsNullOrEmpty(name)) { statusCode = 400; return "{\"ok\":false,\"error\":\"Missing section name\"}"; }
+
+                lock (_sync) {
+                    if (!string.IsNullOrEmpty(_roomCode) && token != _roomCode) {
+                        statusCode = 401;
+                        return "{\"ok\":false,\"error\":\"Invalid pairing code\"}";
+                    }
+                    Dictionary<string, object> existingSec = null;
+                    for (int i = 0; i < _sections.Count; i++) {
+                        Dictionary<string, object> s = _sections[i] as Dictionary<string, object>;
+                        if (s != null && string.Equals(StrVal(s, "name", ""), name, StringComparison.OrdinalIgnoreCase)) {
+                            existingSec = s;
+                            break;
+                        }
+                    }
+                    if (existingSec == null) {
+                        string secId = "sec_" + NowMs() + "_" + (_sections.Count + 1);
+                        existingSec = new Dictionary<string, object>();
+                        existingSec["id"] = secId;
+                        existingSec["name"] = name;
+                        existingSec["createdAt"] = NowMs();
+                        existingSec["order"] = _sections.Count + 1;
+                        _sections.Add(existingSec);
+                        _eventsSeq++;
+                        Dictionary<string, object> ev = new Dictionary<string, object>();
+                        ev["seq"] = _eventsSeq;
+                        ev["type"] = "CREATE_SECTION";
+                        ev["eventId"] = "sec_ev_" + _eventsSeq;
+                        ev["createdAt"] = NowMs();
+                        ev["deviceId"] = deviceId;
+                        ev["deviceName"] = deviceName;
+                        ev["sectionId"] = secId;
+                        ev["name"] = name;
+                        _events.Add(ev);
+                        _stateVersion++;
+                    }
+                    TouchPhoneLocked(deviceId, deviceName, StrVal(existingSec, "id", ""), name, 0);
+                    Dictionary<string, object> r = new Dictionary<string, object>();
+                    r["ok"] = true;
+                    r["section"] = existingSec;
+                    r["stateVersion"] = _stateVersion;
+                    return ser.Serialize(r);
+                }
+            }
+
+            if (method == "POST" && normPath == "/api/stocktake/lookup-request") {
+                Dictionary<string, object> d = ser.DeserializeObject(string.IsNullOrWhiteSpace(body) ? "{}" : body) as Dictionary<string, object>;
+                if (d == null) { statusCode = 400; return "{\"ok\":false,\"error\":\"Invalid JSON\"}"; }
+                string token = StrVal(d, "token", "");
+                lock (_sync) {
+                    if (!string.IsNullOrEmpty(_roomCode) && token != _roomCode) {
+                        statusCode = 401;
+                        return "{\"ok\":false,\"error\":\"Invalid pairing code\"}";
+                    }
+                    string reqId = StrVal(d, "requestId", "lk_" + Guid.NewGuid().ToString("N"));
+                    Dictionary<string, object> reqObj = new Dictionary<string, object>();
+                    reqObj["requestId"] = reqId;
+                    reqObj["rawCode"] = StrVal(d, "rawCode", "");
+                    reqObj["parsedCode"] = StrVal(d, "parsedCode", "");
+                    reqObj["sectionId"] = StrVal(d, "sectionId", "");
+                    reqObj["createdAt"] = NowMs();
+                    _lookupRequests[reqId] = reqObj;
+
+                    Dictionary<string, object> r = new Dictionary<string, object>();
+                    r["ok"] = true;
+                    r["requestId"] = reqId;
+                    return ser.Serialize(r);
+                }
+            }
+
+            if (method == "GET" && normPath == "/api/stocktake/lookup-result") {
+                string reqId = qs.ContainsKey("requestId") ? qs["requestId"] : "";
+                lock (_sync) {
+                    Dictionary<string, object> resObj;
+                    if (_lookupResults.TryGetValue(reqId, out resObj)) {
+                        Dictionary<string, object> r = new Dictionary<string, object>();
+                        r["ok"] = true;
+                        r["ready"] = true;
+                        r["result"] = resObj;
+                        return ser.Serialize(r);
+                    }
+                    return "{\"ok\":true,\"ready\":false}";
+                }
+            }
+
+            if (method == "POST" && normPath == "/api/stocktake/lookup-respond") {
+                Dictionary<string, object> d = ser.DeserializeObject(string.IsNullOrWhiteSpace(body) ? "{}" : body) as Dictionary<string, object>;
+                if (d == null) { statusCode = 400; return "{\"ok\":false,\"error\":\"Invalid JSON\"}"; }
+                string reqId = StrVal(d, "requestId", "");
+                Dictionary<string, object> resObj = d.ContainsKey("result") && d["result"] is Dictionary<string, object>
+                    ? (Dictionary<string, object>)d["result"]
+                    : d;
+                lock (_sync) {
+                    if (_blindCount && resObj.ContainsKey("systemStock")) {
+                        resObj.Remove("systemStock");
+                    }
+                    _lookupResults[reqId] = resObj;
+                    _lookupRequests.Remove(reqId);
+                    return "{\"ok\":true}";
+                }
+            }
+
+            if (method == "GET" && normPath == "/api/stocktake/events") {
+                long sinceSeq = 0;
+                if (qs.ContainsKey("sinceSeq")) long.TryParse(qs["sinceSeq"], out sinceSeq);
+                long now = NowMs();
+                lock (_sync) {
+                    ArrayList outEvents = new ArrayList();
+                    for (int i = 0; i < _events.Count; i++) {
+                        Dictionary<string, object> ev = _events[i] as Dictionary<string, object>;
+                        if (ev != null && LongVal(ev, "seq", 0) > sinceSeq) outEvents.Add(ev);
+                    }
+
+                    ArrayList outLookups = new ArrayList();
+                    List<string> staleLookups = new List<string>();
+                    foreach (KeyValuePair<string, Dictionary<string, object>> kv in _lookupRequests) {
+                        long createdAt = LongVal(kv.Value, "createdAt", 0);
+                        if (now - createdAt > 30000) {
+                            staleLookups.Add(kv.Key);
+                        } else if (!_lookupResults.ContainsKey(kv.Key)) {
+                            outLookups.Add(kv.Value);
+                        }
+                    }
+                    for (int i = 0; i < staleLookups.Count; i++) _lookupRequests.Remove(staleLookups[i]);
+
+                    ArrayList outPhones = new ArrayList();
+                    foreach (KeyValuePair<string, Dictionary<string, object>> kv in _phones) {
+                        Dictionary<string, object> ph = new Dictionary<string, object>(kv.Value);
+                        bool revoked = BoolVal(ph, "revoked", false);
+                        long lastSeen = LongVal(ph, "lastSeenAt", 0);
+                        ph["online"] = !revoked && (now - lastSeen < 15000);
+                        outPhones.Add(ph);
+                    }
+
+                    Dictionary<string, object> r = new Dictionary<string, object>();
+                    r["ok"] = true;
+                    r["lastSeq"] = _eventsSeq;
+                    r["events"] = outEvents;
+                    r["pendingLookups"] = outLookups;
+                    r["phones"] = outPhones;
+                    r["lanPort"] = _port;
+                    r["lanIps"] = _lanIps;
+                    return ser.Serialize(r);
+                }
+            }
+
+            if (method == "POST" && normPath == "/api/stocktake/disconnect-phone") {
+                Dictionary<string, object> d = ser.DeserializeObject(string.IsNullOrWhiteSpace(body) ? "{}" : body) as Dictionary<string, object>;
+                string deviceId = d != null ? StrVal(d, "deviceId", "") : "";
+                lock (_sync) {
+                    Dictionary<string, object> ph;
+                    if (!string.IsNullOrEmpty(deviceId) && _phones.TryGetValue(deviceId, out ph)) {
+                        ph["revoked"] = true;
+                    }
+                    return "{\"ok\":true}";
+                }
+            }
+
+            statusCode = 404;
+            return "{\"ok\":false,\"error\":\"Unknown stocktake endpoint\"}";
+        } catch (Exception ex) {
+            statusCode = 500;
+            Dictionary<string, object> err = new Dictionary<string, object>();
+            err["ok"] = false;
+            err["error"] = ex.Message;
+            return ser.Serialize(err);
+        }
+    }
+}
+'@
+try { Add-Type -TypeDefinition $lanHubCode -ReferencedAssemblies @("System.Web.Extensions") -ErrorAction Stop } catch {}
+
 function Print-Images([string[]]$images, [string]$printerName, [double]$widthMm, [double]$heightMm) {
     $bitmaps = New-Object System.Collections.ArrayList
     foreach ($b64 in $images) {
@@ -625,6 +1526,10 @@ if (-not $listenerSync -and -not $listenerPrint) {
     exit
 }
 
+$script:lanIps = Get-LocalLanIPv4Addresses
+$StocktakeHubFile = Join-Path $DataDir "stocktake_lan_hub.json"
+try { [PharPlusLanHub]::Start($lanStocktakePort, $script:lanIps, $StocktakeHubFile, $serverVersion) } catch {}
+
 # Create System Tray Icon (NotifyIcon) - Dedicated Unified Server Hub (no plus sign)
 function New-ServerTrayPath([float]$x, [float]$y, [float]$w, [float]$h, [float]$r) {
     $p = New-Object System.Drawing.Drawing2D.GraphicsPath
@@ -771,6 +1676,15 @@ $checkUpdateItem = New-Object System.Windows.Forms.ToolStripMenuItem("Check for 
 $checkUpdateItem.add_Click({ Invoke-TrayUpdateCheck -interactive $true })
 [void]$contextMenu.Items.Add($checkUpdateItem)
 
+$allowLanFwItem = New-Object System.Windows.Forms.ToolStripMenuItem("Allow LAN Phones in Firewall (Port $lanStocktakePort)")
+$allowLanFwItem.add_Click({
+    try {
+        Start-Process "netsh" -Verb RunAs -ArgumentList "advfirewall firewall add rule name=`"PharPlus LAN Scanner $lanStocktakePort`" dir=in action=allow protocol=TCP localport=$lanStocktakePort profile=private,domain" -Wait
+        try { $trayIcon.ShowBalloonTip(4000, "PharPlus LAN Scanner", "Windows Firewall rule added for port $lanStocktakePort.", [System.Windows.Forms.ToolTipIcon]::Info) } catch {}
+    } catch {}
+})
+[void]$contextMenu.Items.Add($allowLanFwItem)
+
 $autoStartItem = New-Object System.Windows.Forms.ToolStripMenuItem("Auto-Start with Windows")
 $autoStartItem.Checked = (Test-AutoStartEnabled)
 $autoStartItem.add_Click({
@@ -787,6 +1701,7 @@ $autoStartItem.add_Click({
 $exitItem = New-Object System.Windows.Forms.ToolStripMenuItem("Exit Unified Server")
 $exitItem.add_Click({
     $script:keepRunning = $false
+    try { [PharPlusLanHub]::Stop() } catch {}
     try { if ($listenerSync) { $listenerSync.Stop() } } catch {}
     try { if ($listenerPrint) { $listenerPrint.Stop() } } catch {}
     $trayIcon.Visible = $false
@@ -978,6 +1893,8 @@ function Handle-SyncHttp($ctx) {
         $path = ([System.Uri]::UnescapeDataString($req.Url.AbsolutePath)).ToLowerInvariant()
 
         if ($path -eq "/api/ping" -and $method -eq "GET") {
+            $script:lanIps = Get-LocalLanIPv4Addresses
+            try { [PharPlusLanHub]::UpdateLanIps($script:lanIps) } catch {}
             Send-ObjJson $res @{
                 ok = $true
                 serverId = $serverId
@@ -986,18 +1903,31 @@ function Handle-SyncHttp($ctx) {
                 port = $syncPort
                 syncPort = $syncPort
                 printPort = $printPort
+                lanPort = $lanStocktakePort
+                lanIps = @($script:lanIps)
                 posBridge = $true
                 labelBridge = $true
                 analyticsBridge = $true
+                stocktakeLanBridge = $true
                 printer = $script:selectedPrinter
                 dataDir = $DataDir
             }
             return
         }
 
+        if ($path.StartsWith("/api/stocktake/")) {
+            $bodyStr = if ($method -eq "POST") { Read-BodyText $req } else { "" }
+            $qStr = if ($req.Url -and $req.Url.Query) { $req.Url.Query } else { "" }
+            $hubCode = 200
+            $hubJson = [PharPlusLanHub]::HandleApi($method, $path, $qStr, $bodyStr, [ref]$hubCode)
+            Send-RawJson $res $hubJson $hubCode
+            return
+        }
+
         if ($path -eq "/api/shutdown" -and $method -eq "POST") {
             Send-ObjJson $res @{ ok = $true }
             $script:keepRunning = $false
+            try { [PharPlusLanHub]::Stop() } catch {}
             try { if ($listenerSync) { $listenerSync.Stop() } } catch {}
             try { if ($listenerPrint) { $listenerPrint.Stop() } } catch {}
             return
@@ -1311,6 +2241,7 @@ while ($script:keepRunning) {
     if (-not $didWork) { Start-Sleep -Milliseconds 20 }
 }
 
+try { [PharPlusLanHub]::Stop() } catch {}
 try { $trayIcon.Visible = $false; $trayIcon.Dispose() } catch {}
 try { if ($listenerSync) { $listenerSync.Close() } } catch {}
 try { if ($listenerPrint) { $listenerPrint.Close() } } catch {}

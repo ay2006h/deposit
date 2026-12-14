@@ -29,6 +29,118 @@ const ANALYTICS_META_FILE = path.join(DATA_DIR, "analytics_snapshot.meta.json");
 const ANALYTICS_META_TMP_FILE = path.join(DATA_DIR, "analytics_snapshot.meta.tmp.json");
 const ANALYTICS_STATE_FILE = path.join(DATA_DIR, "analytics_state.json");
 const ANALYTICS_STATE_TMP_FILE = path.join(DATA_DIR, "analytics_state.tmp.json");
+const STOCKTAKE_HUB_FILE = path.join(DATA_DIR, "stocktake_lan_hub.json");
+const STOCKTAKE_HUB_TMP_FILE = path.join(DATA_DIR, "stocktake_lan_hub.tmp.json");
+
+function getLanIpv4s() {
+    const out = [];
+    const nets = os.networkInterfaces();
+    for (const k of Object.keys(nets)) {
+        for (const n of nets[k] || []) {
+            if (n.family === "IPv4" && !n.internal && !String(n.address).startsWith("169.254.")) {
+                out.push(n.address);
+            }
+        }
+    }
+    return out;
+}
+
+const stocktakeHub = {
+    sessionId: "",
+    roomCode: "",
+    title: "",
+    branchName: "",
+    currencyCode: "SAR",
+    blindCount: false,
+    catalogSig: "",
+    catalogVersion: 0,
+    stateVersion: 0,
+    eventsSeq: 0,
+    sections: [],
+    products: [],
+    records: {},
+    events: [],
+    seenEventIds: new Set(),
+    phones: new Map(),
+    lookupRequests: new Map(),
+    lookupResults: new Map(),
+};
+
+try {
+    if (fs.existsSync(STOCKTAKE_HUB_FILE)) {
+        const saved = JSON.parse(fs.readFileSync(STOCKTAKE_HUB_FILE, "utf8"));
+        if (saved && typeof saved === "object") {
+            stocktakeHub.sessionId = saved.sessionId || "";
+            stocktakeHub.roomCode = saved.roomCode || "";
+            stocktakeHub.title = saved.title || "";
+            stocktakeHub.branchName = saved.branchName || "";
+            stocktakeHub.currencyCode = saved.currencyCode || "SAR";
+            stocktakeHub.blindCount = Boolean(saved.blindCount);
+            stocktakeHub.catalogSig = saved.catalogSig || "";
+            stocktakeHub.catalogVersion = Number(saved.catalogVersion) || 0;
+            stocktakeHub.stateVersion = Number(saved.stateVersion) || 0;
+            stocktakeHub.eventsSeq = Number(saved.eventsSeq) || 0;
+            stocktakeHub.sections = Array.isArray(saved.sections) ? saved.sections : [];
+            stocktakeHub.products = Array.isArray(saved.products) ? saved.products : [];
+            stocktakeHub.records = saved.records && typeof saved.records === "object" ? saved.records : {};
+        }
+    }
+} catch (_) {}
+
+function saveStocktakeHubSnapshot() {
+    try {
+        const payload = {
+            updatedAt: Date.now(),
+            sessionId: stocktakeHub.sessionId,
+            roomCode: stocktakeHub.roomCode,
+            title: stocktakeHub.title,
+            branchName: stocktakeHub.branchName,
+            currencyCode: stocktakeHub.currencyCode,
+            blindCount: stocktakeHub.blindCount,
+            catalogSig: stocktakeHub.catalogSig,
+            catalogVersion: stocktakeHub.catalogVersion,
+            stateVersion: stocktakeHub.stateVersion,
+            eventsSeq: stocktakeHub.eventsSeq,
+            sections: stocktakeHub.sections,
+            products: stocktakeHub.products,
+            records: stocktakeHub.records,
+        };
+        fs.writeFileSync(STOCKTAKE_HUB_TMP_FILE, JSON.stringify(payload), "utf8");
+        fs.renameSync(STOCKTAKE_HUB_TMP_FILE, STOCKTAKE_HUB_FILE);
+    } catch (_) {}
+}
+
+function applyOptimisticStocktakeCommit(productKey, sectionId, mode, qty, lockAfter, unlockFirst) {
+    if (!productKey || !sectionId) return;
+    if (!stocktakeHub.records[productKey] || typeof stocktakeHub.records[productKey] !== "object") {
+        stocktakeHub.records[productKey] = { sc: {}, ls: {}, lk: false };
+    }
+    const rec = stocktakeHub.records[productKey];
+    rec.sc = rec.sc && typeof rec.sc === "object" ? rec.sc : {};
+    rec.ls = rec.ls && typeof rec.ls === "object" ? rec.ls : {};
+    const prev = Number(rec.sc[sectionId]) || 0;
+    let next = mode === "add" ? prev + Number(qty || 0) : Number(qty || 0);
+    if (next < 0) next = 0;
+    rec.sc[sectionId] = Math.round(next * 1000) / 1000;
+    if (lockAfter) rec.ls[sectionId] = true;
+    else if (unlockFirst) rec.ls[sectionId] = false;
+    rec.u = 1;
+}
+
+function touchStocktakePhone(deviceId, deviceName, sectionId, sectionName, addScans) {
+    if (!deviceId) return;
+    const now = Date.now();
+    let ph = stocktakeHub.phones.get(deviceId);
+    if (!ph) {
+        ph = { deviceId, deviceName: deviceName || "Android Scanner", sectionId: sectionId || "", sectionName: sectionName || "", scanCount: 0, connectedAt: now, lastSeenAt: now, revoked: false, transport: "lan_app" };
+        stocktakeHub.phones.set(deviceId, ph);
+    }
+    if (deviceName) ph.deviceName = deviceName;
+    if (sectionId) ph.sectionId = sectionId;
+    if (sectionName) ph.sectionName = sectionName;
+    ph.lastSeenAt = now;
+    if (addScans > 0) ph.scanCount = (Number(ph.scanCount) || 0) + addScans;
+}
 
 if (!fs.existsSync(DATA_DIR)) {
     fs.mkdirSync(DATA_DIR, { recursive: true });
@@ -292,7 +404,310 @@ const server = http.createServer((req, res) => {
     const pathname = decodeURIComponent(parsedUrl.pathname);
 
     if (pathname === "/api/ping" && req.method === "GET") {
-        sendJson(req, res, 200, { ok: true, serverId: "pharmacy-unified-server", version: "3.5.0", unified: true, port: PORT, syncPort: PORT, posBridge: true, labelBridge: true, analyticsBridge: true });
+        sendJson(req, res, 200, { ok: true, serverId: "pharmacy-unified-server", version: "3.6.0", unified: true, port: PORT, syncPort: PORT, lanPort: PORT, lanIps: getLanIpv4s(), posBridge: true, labelBridge: true, analyticsBridge: true, stocktakeLanBridge: true });
+        return;
+    }
+
+    if (pathname === "/api/stocktake/ping" && req.method === "GET") {
+        sendJson(req, res, 200, {
+            ok: true,
+            serverId: "pharmacy-unified-server",
+            version: "3.6.0",
+            unified: true,
+            stocktakeLanBridge: true,
+            lanPort: PORT,
+            lanIps: getLanIpv4s(),
+            hasSession: Boolean(stocktakeHub.sessionId),
+            sessionId: stocktakeHub.sessionId,
+            roomCode: stocktakeHub.roomCode,
+            title: stocktakeHub.title,
+            branchName: stocktakeHub.branchName,
+            catalogVersion: stocktakeHub.catalogVersion,
+            stateVersion: stocktakeHub.stateVersion,
+            eventsSeq: stocktakeHub.eventsSeq,
+            blindCount: stocktakeHub.blindCount,
+            productsCount: stocktakeHub.products.length,
+        });
+        return;
+    }
+
+    if (pathname === "/api/stocktake/host-sync" && req.method === "POST") {
+        readJsonBody(req, (err, d, status) => {
+            if (err || !d || typeof d !== "object") {
+                sendJson(req, res, status === 413 ? 413 : 400, { ok: false, error: err ? err.message : "Invalid JSON" });
+                return;
+            }
+            const inSessionId = String(d.sessionId || stocktakeHub.sessionId || "");
+            if (inSessionId !== stocktakeHub.sessionId) {
+                stocktakeHub.sessionId = inSessionId;
+                stocktakeHub.events = [];
+                stocktakeHub.seenEventIds.clear();
+                stocktakeHub.lookupRequests.clear();
+                stocktakeHub.lookupResults.clear();
+                stocktakeHub.stateVersion += 1;
+            }
+            if (d.roomCode !== undefined) stocktakeHub.roomCode = String(d.roomCode || "");
+            if (d.title !== undefined) stocktakeHub.title = String(d.title || "");
+            if (d.branchName !== undefined) stocktakeHub.branchName = String(d.branchName || "");
+            if (d.currencyCode !== undefined) stocktakeHub.currencyCode = String(d.currencyCode || "SAR");
+            if (typeof d.blindCount === "boolean" && d.blindCount !== stocktakeHub.blindCount) {
+                stocktakeHub.blindCount = d.blindCount;
+                stocktakeHub.catalogVersion += 1;
+                stocktakeHub.stateVersion += 1;
+            }
+            if (Array.isArray(d.sections)) stocktakeHub.sections = d.sections;
+            const inSig = String(d.catalogSig || "");
+            let needCatalog = false;
+            if (Array.isArray(d.products)) {
+                stocktakeHub.products = d.products;
+                stocktakeHub.catalogSig = inSig;
+                stocktakeHub.catalogVersion += 1;
+                stocktakeHub.stateVersion += 1;
+            } else if (stocktakeHub.products.length === 0 || (inSig && stocktakeHub.catalogSig !== inSig)) {
+                needCatalog = true;
+            }
+            const ackSeq = d.ackSeq !== undefined ? Number(d.ackSeq) : stocktakeHub.eventsSeq;
+            if (d.records && typeof d.records === "object") {
+                stocktakeHub.records = d.records;
+                for (const ev of stocktakeHub.events) {
+                    if (ev.seq > ackSeq && ev.type === "COMMIT_COUNT") {
+                        applyOptimisticStocktakeCommit(ev.productKey, ev.sectionId, ev.mode, ev.qty, ev.lock, ev.unlockFirst);
+                    }
+                }
+                stocktakeHub.stateVersion += 1;
+            }
+            saveStocktakeHubSnapshot();
+            sendJson(req, res, 200, {
+                ok: true,
+                needCatalog,
+                catalogVersion: stocktakeHub.catalogVersion,
+                stateVersion: stocktakeHub.stateVersion,
+                eventsSeq: stocktakeHub.eventsSeq,
+                lanPort: PORT,
+                lanIps: getLanIpv4s(),
+            });
+        });
+        return;
+    }
+
+    if (pathname === "/api/stocktake/bootstrap" && req.method === "GET") {
+        const token = parsedUrl.searchParams.get("token") || "";
+        const deviceId = parsedUrl.searchParams.get("deviceId") || "";
+        const deviceName = parsedUrl.searchParams.get("deviceName") || "Android Scanner";
+        const sectionId = parsedUrl.searchParams.get("sectionId") || "";
+        const sectionName = parsedUrl.searchParams.get("sectionName") || "";
+        if (!stocktakeHub.sessionId) {
+            sendJson(req, res, 404, { ok: false, error: "No active stocktake session on PC" });
+            return;
+        }
+        if (stocktakeHub.roomCode && token !== stocktakeHub.roomCode) {
+            sendJson(req, res, 401, { ok: false, error: "Invalid pairing code" });
+            return;
+        }
+        if (deviceId) {
+            const ph = stocktakeHub.phones.get(deviceId);
+            if (ph) ph.revoked = false;
+            touchStocktakePhone(deviceId, deviceName, sectionId, sectionName, 0);
+        }
+        const prods = stocktakeHub.blindCount
+            ? stocktakeHub.products.map((p) => ({ ...p, st: 0 }))
+            : stocktakeHub.products;
+        sendJson(req, res, 200, {
+            ok: true,
+            sessionId: stocktakeHub.sessionId,
+            title: stocktakeHub.title,
+            branchName: stocktakeHub.branchName,
+            currencyCode: stocktakeHub.currencyCode,
+            blindCount: stocktakeHub.blindCount,
+            catalogVersion: stocktakeHub.catalogVersion,
+            stateVersion: stocktakeHub.stateVersion,
+            sections: stocktakeHub.sections,
+            products: prods,
+            records: stocktakeHub.records,
+        });
+        return;
+    }
+
+    if (pathname === "/api/stocktake/state" && req.method === "GET") {
+        const token = parsedUrl.searchParams.get("token") || "";
+        const deviceId = parsedUrl.searchParams.get("deviceId") || "";
+        const deviceName = parsedUrl.searchParams.get("deviceName") || "";
+        const sectionId = parsedUrl.searchParams.get("sectionId") || "";
+        const sectionName = parsedUrl.searchParams.get("sectionName") || "";
+        const sinceVer = Number(parsedUrl.searchParams.get("sinceVersion") || 0);
+        if (stocktakeHub.roomCode && token !== stocktakeHub.roomCode) {
+            sendJson(req, res, 401, { ok: false, error: "Invalid pairing code" });
+            return;
+        }
+        const ph = deviceId ? stocktakeHub.phones.get(deviceId) : null;
+        if (ph && ph.revoked) {
+            sendJson(req, res, 403, { ok: false, revoked: true, error: "Disconnected by PC" });
+            return;
+        }
+        if (deviceId) touchStocktakePhone(deviceId, deviceName, sectionId, sectionName, 0);
+        if (sinceVer === stocktakeHub.stateVersion && sinceVer > 0) {
+            sendJson(req, res, 200, {
+                ok: true,
+                unchanged: true,
+                sessionId: stocktakeHub.sessionId,
+                catalogVersion: stocktakeHub.catalogVersion,
+                stateVersion: stocktakeHub.stateVersion,
+                blindCount: stocktakeHub.blindCount,
+            });
+            return;
+        }
+        sendJson(req, res, 200, {
+            ok: true,
+            unchanged: false,
+            sessionId: stocktakeHub.sessionId,
+            catalogVersion: stocktakeHub.catalogVersion,
+            stateVersion: stocktakeHub.stateVersion,
+            blindCount: stocktakeHub.blindCount,
+            sections: stocktakeHub.sections,
+            records: stocktakeHub.records,
+        });
+        return;
+    }
+
+    if (pathname === "/api/stocktake/commit" && req.method === "POST") {
+        readJsonBody(req, (err, d, status) => {
+            if (err || !d || typeof d !== "object") {
+                sendJson(req, res, status === 413 ? 413 : 400, { ok: false, error: "Invalid JSON" });
+                return;
+            }
+            const token = String(d.token || "");
+            const deviceId = String(d.deviceId || "");
+            const deviceName = String(d.deviceName || "Android Scanner");
+            const eventId = String(d.eventId || `${Date.now()}_${Math.random().toString(36).slice(2, 8)}`);
+            const sectionId = String(d.sectionId || "");
+            const sectionName = String(d.sectionName || "");
+            if (stocktakeHub.roomCode && token !== stocktakeHub.roomCode) {
+                sendJson(req, res, 401, { ok: false, error: "Invalid pairing code" });
+                return;
+            }
+            const ph = deviceId ? stocktakeHub.phones.get(deviceId) : null;
+            if (ph && ph.revoked) {
+                sendJson(req, res, 403, { ok: false, revoked: true, error: "Disconnected by PC" });
+                return;
+            }
+            if (stocktakeHub.seenEventIds.has(eventId)) {
+                touchStocktakePhone(deviceId, deviceName, sectionId, sectionName, 0);
+                sendJson(req, res, 200, { ok: true, duplicate: true, seq: stocktakeHub.eventsSeq, eventId, stateVersion: stocktakeHub.stateVersion });
+                return;
+            }
+            stocktakeHub.seenEventIds.add(eventId);
+            stocktakeHub.eventsSeq += 1;
+            const ev = {
+                seq: stocktakeHub.eventsSeq,
+                type: "COMMIT_COUNT",
+                eventId,
+                createdAt: Date.now(),
+                deviceId,
+                deviceName,
+                productKey: String(d.productKey || ""),
+                rawCode: String(d.rawCode || ""),
+                parsedCode: String(d.parsedCode || ""),
+                sectionId,
+                mode: String(d.mode || "set"),
+                qty: Number(d.qty) || 0,
+                lock: Boolean(d.lock),
+                unlockFirst: Boolean(d.unlockFirst),
+                customName: String(d.customName || ""),
+            };
+            stocktakeHub.events.push(ev);
+            if (stocktakeHub.events.length > 2000) stocktakeHub.events.shift();
+            applyOptimisticStocktakeCommit(ev.productKey, ev.sectionId, ev.mode, ev.qty, ev.lock, ev.unlockFirst);
+            stocktakeHub.stateVersion += 1;
+            touchStocktakePhone(deviceId, deviceName, sectionId, sectionName, 1);
+            sendJson(req, res, 200, { ok: true, duplicate: false, seq: stocktakeHub.eventsSeq, eventId, stateVersion: stocktakeHub.stateVersion });
+        });
+        return;
+    }
+
+    if (pathname === "/api/stocktake/create-section" && req.method === "POST") {
+        readJsonBody(req, (err, d, status) => {
+            if (err || !d || typeof d !== "object") {
+                sendJson(req, res, status === 413 ? 413 : 400, { ok: false, error: "Invalid JSON" });
+                return;
+            }
+            const token = String(d.token || "");
+            const deviceId = String(d.deviceId || "");
+            const deviceName = String(d.deviceName || "Android Scanner");
+            const name = String(d.name || "").trim();
+            if (!name) { sendJson(req, res, 400, { ok: false, error: "Missing section name" }); return; }
+            if (stocktakeHub.roomCode && token !== stocktakeHub.roomCode) { sendJson(req, res, 401, { ok: false, error: "Invalid pairing code" }); return; }
+            let sec = stocktakeHub.sections.find((s) => String(s.name || "").toLowerCase() === name.toLowerCase());
+            if (!sec) {
+                sec = { id: `sec_${Date.now()}_${stocktakeHub.sections.length + 1}`, name, createdAt: Date.now(), order: stocktakeHub.sections.length + 1 };
+                stocktakeHub.sections.push(sec);
+                stocktakeHub.eventsSeq += 1;
+                stocktakeHub.events.push({ seq: stocktakeHub.eventsSeq, type: "CREATE_SECTION", eventId: `sec_ev_${stocktakeHub.eventsSeq}`, createdAt: Date.now(), deviceId, deviceName, sectionId: sec.id, name });
+                stocktakeHub.stateVersion += 1;
+            }
+            touchStocktakePhone(deviceId, deviceName, sec.id, name, 0);
+            sendJson(req, res, 200, { ok: true, section: sec, stateVersion: stocktakeHub.stateVersion });
+        });
+        return;
+    }
+
+    if (pathname === "/api/stocktake/lookup-request" && req.method === "POST") {
+        readJsonBody(req, (err, d) => {
+            if (err || !d) { sendJson(req, res, 400, { ok: false, error: "Invalid JSON" }); return; }
+            const token = String(d.token || "");
+            if (stocktakeHub.roomCode && token !== stocktakeHub.roomCode) { sendJson(req, res, 401, { ok: false, error: "Invalid pairing code" }); return; }
+            const requestId = String(d.requestId || `lk_${Date.now()}`);
+            stocktakeHub.lookupRequests.set(requestId, { requestId, rawCode: String(d.rawCode || ""), parsedCode: String(d.parsedCode || ""), sectionId: String(d.sectionId || ""), createdAt: Date.now() });
+            sendJson(req, res, 200, { ok: true, requestId });
+        });
+        return;
+    }
+
+    if (pathname === "/api/stocktake/lookup-result" && req.method === "GET") {
+        const reqId = parsedUrl.searchParams.get("requestId") || "";
+        const resObj = stocktakeHub.lookupResults.get(reqId);
+        if (resObj) sendJson(req, res, 200, { ok: true, ready: true, result: resObj });
+        else sendJson(req, res, 200, { ok: true, ready: false });
+        return;
+    }
+
+    if (pathname === "/api/stocktake/lookup-respond" && req.method === "POST") {
+        readJsonBody(req, (err, d) => {
+            if (err || !d) { sendJson(req, res, 400, { ok: false, error: "Invalid JSON" }); return; }
+            const reqId = String(d.requestId || "");
+            const resObj = d.result && typeof d.result === "object" ? { ...d.result } : { ...d };
+            if (stocktakeHub.blindCount) delete resObj.systemStock;
+            stocktakeHub.lookupResults.set(reqId, resObj);
+            stocktakeHub.lookupRequests.delete(reqId);
+            sendJson(req, res, 200, { ok: true });
+        });
+        return;
+    }
+
+    if (pathname === "/api/stocktake/events" && req.method === "GET") {
+        const sinceSeq = Number(parsedUrl.searchParams.get("sinceSeq") || 0);
+        const now = Date.now();
+        const outEvents = stocktakeHub.events.filter((e) => e.seq > sinceSeq);
+        const outLookups = [];
+        for (const [k, v] of stocktakeHub.lookupRequests.entries()) {
+            if (now - v.createdAt > 30000) stocktakeHub.lookupRequests.delete(k);
+            else if (!stocktakeHub.lookupResults.has(k)) outLookups.push(v);
+        }
+        const outPhones = Array.from(stocktakeHub.phones.values()).map((ph) => ({
+            ...ph,
+            online: !ph.revoked && (now - ph.lastSeenAt < 15000),
+        }));
+        sendJson(req, res, 200, { ok: true, lastSeq: stocktakeHub.eventsSeq, events: outEvents, pendingLookups: outLookups, phones: outPhones, lanPort: PORT, lanIps: getLanIpv4s() });
+        return;
+    }
+
+    if (pathname === "/api/stocktake/disconnect-phone" && req.method === "POST") {
+        readJsonBody(req, (err, d) => {
+            const deviceId = d && d.deviceId ? String(d.deviceId) : "";
+            if (deviceId && stocktakeHub.phones.has(deviceId)) {
+                stocktakeHub.phones.get(deviceId).revoked = true;
+            }
+            sendJson(req, res, 200, { ok: true });
+        });
         return;
     }
 

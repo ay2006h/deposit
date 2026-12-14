@@ -84,7 +84,7 @@ window.testLocalSyncServer = async function() {
     return false;
 };
 
-const EXPECTED_SERVER_VERSION = "3.5.0";
+const EXPECTED_SERVER_VERSION = "3.6.0";
 const SIBLING_SERVER_VERSION_URL = "https://label.ahesolu.com/downloads/server_version.json";
 const DATASOLU_SERVER_VERSION_URL = "https://data.ahesolu.com/downloads/server_version.json";
 let _serverUpdateBannerShown = false;
